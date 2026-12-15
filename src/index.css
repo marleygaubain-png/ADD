@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-obsidian: #070b14;
+  --color-obsidian-card: #0f172a;
+  --color-obsidian-border: #1e293b;
+  --color-cobalt: #2563eb;
+  --color-cobalt-hover: #1d4ed8;
+  --color-cyber: #38bdf8;
+  --color-canvas: #f4f7fb;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f4f7fb;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+}
+
+.bg-dark-grid {
+  background-color: #070b14;
+  background-image:
+    radial-gradient(ellipse 80% 55% at 50% -10%, rgba(37, 99, 235, 0.22), transparent 70%),
+    linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 40px 40px, 40px 40px;
+}
+
+.card-light {
+  background: #ffffff;
+  border: 1px solid #dce4f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.card-featured-light {
+  background: #ffffff;
+  border: 2px solid #070b14;
+  box-shadow: 0 12px 32px rgba(37, 99, 235, 0.12);
+}
+
+.card-dark {
+  background: #0f172a;
+  border: 1px solid #1e293b;
+}
+
+/* Custom Range Slider (Electric Cobalt Tech) */
+input[type="range"].radius-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  background: #dce4f0;
+  border-radius: 9999px;
+  outline: none;
+}
+
+input[type="range"].radius-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #2563eb;
+  cursor: pointer;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].radius-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].radius-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #2563eb;
+  cursor: pointer;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+}
+
+/* Smooth live auto-scroll for the 3D Monitor skiptheshop.site screen */
+@keyframes sts-live-scroll {
+  0%,
+  8% {
+    transform: translate3d(0, 0px, 0);
+  }
+  92%,
+  100% {
+    transform: translate3d(0, -1620px, 0);
+  }
+}
+
+.sts-live-scroll-track {
+  animation: sts-live-scroll 34s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sts-live-scroll-track {
+    animation: none;
+  }
+}
+

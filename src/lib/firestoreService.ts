@@ -1,0 +1,491 @@
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { OperationType, db, handleFirestoreError } from './firebase';
+import { createDefaultEngineConfig, createSeedBookings } from './seedData';
+import type {
+  BookingEngineConfig,
+  BookingStatus,
+  InvoiceRecord,
+  JobBooking,
+  MaintenanceStatus,
+  SubscriptionRecord,
+  UserProfile,
+} from '../types';
+
+function clampString(val: string, max: number): string {
+  return val.trim().slice(0, max);
+}
+
+function generateSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+function formatFirestoreDate(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  }
+  if (typeof value === 'string') return value;
+  return new Date().toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export async function ensureUserProfile(user: UserProfile): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  try {
+    const ref = doc(db, 'users', user.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        uid: user.uid,
+        email: String(data.email || user.email),
+        displayName: String(data.displayName || user.displayName),
+        businessName: typeof data.businessName === 'string' ? data.businessName : user.businessName,
+        role: data.role === 'admin' ? 'admin' : 'client',
+        photoURL: user.photoURL,
+      };
+    }
+
+    const assignedRole: 'client' | 'admin' =
+      user.email.toLowerCase() === 'marleygaubain@gmail.com' ? 'admin' : 'client';
+
+    await setDoc(ref, {
+      uid: clampString(user.uid, 128),
+      email: clampString(user.email, 160),
+      displayName: clampString(user.displayName || 'Business Owner', 120),
+      businessName: clampString(user.businessName || 'My Business', 120),
+      role: assignedRole,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ...user,
+      role: assignedRole,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveEngineConfig(
+  uid: string,
+  config: Omit<BookingEngineConfig, 'ownerId' | 'updatedAt'>
+): Promise<void> {
+  const path = `engines/${uid}`;
+  try {
+    const ref = doc(db, 'engines', uid);
+    await setDoc(ref, {
+      ownerId: clampString(uid, 128),
+      businessName: clampString(config.businessName, 120),
+      trade: clampString(config.trade || 'Other Business Type', 80),
+      baseCity: clampString(config.baseCity, 100),
+      freeMiles: Math.max(0, Math.min(100, Number(config.freeMiles) || 0)),
+      ratePerMile: Math.max(0, Math.min(50, Number(config.ratePerMile) || 0)),
+      maxMiles: Math.max(5, Math.min(200, Number(config.maxMiles) || 25)),
+      basicName: clampString(config.basicName, 100),
+      basicPrice: Math.max(1, Math.min(50000, Number(config.basicPrice) || 79)),
+      fullName: clampString(config.fullName, 100),
+      fullPrice: Math.max(1, Math.min(50000, Number(config.fullPrice) || 115)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function createJobBooking(
+  uid: string,
+  booking: Omit<JobBooking, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const id = generateSafeId('job');
+  const path = `bookings/${id}`;
+  try {
+    const payload: Record<string, unknown> = {
+      ownerId: clampString(uid, 128),
+      customerName: clampString(booking.customerName, 100),
+      customerPhone: clampString(booking.customerPhone, 40),
+      vehicleOrJob: clampString(booking.vehicleOrJob, 140),
+      packageName: clampString(booking.packageName, 100),
+      basePrice: Math.max(0, Math.min(50000, Number(booking.basePrice) || 0)),
+      specAddOn: Math.max(0, Math.min(50000, Number(booking.specAddOn) || 0)),
+      miles: Math.max(0, Math.min(300, Number(booking.miles) || 0)),
+      travelFee: Math.max(0, Math.min(5000, Number(booking.travelFee) || 0)),
+      totalAmount: Math.max(0, Math.min(100000, Number(booking.totalAmount) || 0)),
+      timeSlot: clampString(booking.timeSlot, 30),
+      scheduledDate: clampString(booking.scheduledDate, 20),
+      status: booking.status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (booking.quoteAdjustmentNote && booking.quoteAdjustmentNote.trim()) {
+      payload.quoteAdjustmentNote = clampString(booking.quoteAdjustmentNote, 300);
+    }
+    await setDoc(doc(db, 'bookings', id), payload);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBookingStatus(bookingId: string, status: BookingStatus): Promise<void> {
+  const path = `bookings/${bookingId}`;
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function sendQuoteAdjustment(
+  bookingId: string,
+  specAddOn: number,
+  totalAmount: number,
+  quoteAdjustmentNote: string
+): Promise<void> {
+  const path = `bookings/${bookingId}`;
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      specAddOn: Math.max(0, Math.min(50000, Number(specAddOn) || 0)),
+      totalAmount: Math.max(0, Math.min(100000, Number(totalAmount) || 0)),
+      status: 'quote_sent',
+      quoteAdjustmentNote: clampString(quoteAdjustmentNote, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteJobBooking(bookingId: string): Promise<void> {
+  const path = `bookings/${bookingId}`;
+  try {
+    await deleteDoc(doc(db, 'bookings', bookingId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function activateSubscriptionAndInvoice(params: {
+  uid: string;
+  planId: SubscriptionRecord['planId'];
+  planName: string;
+  setupFee: number;
+  monthlyAmount: number;
+  maintenanceStatus: MaintenanceStatus;
+  maintenanceMonthlyAmount: number;
+  maintenancePostContractRate: number;
+  maintenanceFirstMonthFree: boolean;
+  billingEmail: string;
+  cardBrand: string;
+  cardLast4: string;
+  gatewayMode: SubscriptionRecord['gatewayMode'];
+  sessionRef: string;
+  nextBillingDate: string;
+  hasExistingSub: boolean;
+  invoiceDescription: string;
+  invoiceAmount: number;
+}): Promise<void> {
+  const subPath = `subscriptions/${params.uid}`;
+  const invoiceId = generateSafeId('inv');
+  try {
+    const subRef = doc(db, 'subscriptions', params.uid);
+    const invRef = doc(db, 'invoices', invoiceId);
+    const batch = writeBatch(db);
+
+    const sharedFields = {
+      planId: params.planId,
+      planName: clampString(params.planName, 100),
+      status: 'active',
+      setupFee: params.setupFee,
+      monthlyAmount: params.monthlyAmount,
+      maintenanceStatus: params.maintenanceStatus,
+      maintenanceMonthlyAmount: params.maintenanceMonthlyAmount,
+      maintenancePostContractRate: params.maintenancePostContractRate,
+      maintenanceFirstMonthFree: params.maintenanceFirstMonthFree,
+      billingEmail: clampString(params.billingEmail, 160),
+      cardBrand: clampString(params.cardBrand, 30),
+      cardLast4: params.cardLast4.replace(/\D/g, '').slice(-4).padStart(4, '0'),
+      gatewayMode: params.gatewayMode,
+      sessionRef: clampString(params.sessionRef, 120),
+      nextBillingDate: clampString(params.nextBillingDate, 30),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (params.hasExistingSub) {
+      batch.update(subRef, sharedFields);
+    } else {
+      batch.set(subRef, {
+        ownerId: clampString(params.uid, 128),
+        ...sharedFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(invRef, {
+      ownerId: clampString(params.uid, 128),
+      planId: params.planId,
+      planName: clampString(params.planName, 100),
+      amount: Math.max(0, Math.min(20000, params.invoiceAmount)),
+      description: clampString(params.invoiceDescription, 160),
+      status: 'paid',
+      cardLast4: params.cardLast4.replace(/\D/g, '').slice(-4).padStart(4, '0'),
+      gatewayMode: params.gatewayMode,
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, subPath);
+  }
+}
+
+export async function updateSubscriptionStatus(
+  uid: string,
+  status: 'active' | 'canceled'
+): Promise<void> {
+  const path = `subscriptions/${uid}`;
+  try {
+    await updateDoc(doc(db, 'subscriptions', uid), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateMaintenanceSubscription(
+  uid: string,
+  params: {
+    maintenanceStatus: MaintenanceStatus;
+    maintenanceMonthlyAmount: number;
+    monthlyAmount: number;
+  }
+): Promise<void> {
+  const path = `subscriptions/${uid}`;
+  try {
+    await updateDoc(doc(db, 'subscriptions', uid), {
+      maintenanceStatus: params.maintenanceStatus,
+      maintenanceMonthlyAmount: Math.max(0, Math.min(1000, Number(params.maintenanceMonthlyAmount) || 0)),
+      monthlyAmount: Math.max(0, Math.min(5000, Number(params.monthlyAmount) || 0)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function seedStarterWorkspaceForUser(uid: string): Promise<void> {
+  const path = `bookings`;
+  try {
+    const batch = writeBatch(db);
+    const defaultEngine = createDefaultEngineConfig(uid, 'My Business');
+    batch.set(doc(db, 'engines', uid), {
+      ...defaultEngine,
+      updatedAt: serverTimestamp(),
+    });
+
+    const sampleBookings = createSeedBookings(uid).slice(0, 3);
+    for (const job of sampleBookings) {
+      const id = generateSafeId('job');
+      const payload: Record<string, unknown> = {
+        ownerId: uid,
+        customerName: job.customerName,
+        customerPhone: job.customerPhone,
+        vehicleOrJob: job.vehicleOrJob,
+        packageName: job.packageName,
+        basePrice: job.basePrice,
+        specAddOn: job.specAddOn,
+        miles: job.miles,
+        travelFee: job.travelFee,
+        totalAmount: job.totalAmount,
+        timeSlot: job.timeSlot,
+        scheduledDate: job.scheduledDate,
+        status: job.status,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (job.quoteAdjustmentNote) {
+        payload.quoteAdjustmentNote = job.quoteAdjustmentNote;
+      }
+      batch.set(doc(db, 'bookings', id), payload);
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeWorkspaceData(params: {
+  uid: string;
+  onEngine: (engine: BookingEngineConfig | null) => void;
+  onBookings: (bookings: JobBooking[]) => void;
+  onSubscription: (sub: SubscriptionRecord | null) => void;
+  onInvoices: (invoices: InvoiceRecord[]) => void;
+}): () => void {
+  const { uid, onEngine, onBookings, onSubscription, onInvoices } = params;
+
+  const unsubEngine = onSnapshot(
+    doc(db, 'engines', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onEngine(null);
+        return;
+      }
+      const d = snap.data();
+      onEngine({
+        ownerId: String(d.ownerId),
+        businessName: String(d.businessName),
+        trade: d.trade,
+        baseCity: String(d.baseCity),
+        freeMiles: Number(d.freeMiles),
+        ratePerMile: Number(d.ratePerMile),
+        maxMiles: Number(d.maxMiles),
+        basicName: String(d.basicName),
+        basicPrice: Number(d.basicPrice),
+        fullName: String(d.fullName),
+        fullPrice: Number(d.fullPrice),
+        updatedAt: formatFirestoreDate(d.updatedAt),
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, `engines/${uid}`)
+  );
+
+  // Strict single-tenant isolation: Client Account only ever reads this customer's own bookings
+  const bookingsQuery = query(collection(db, 'bookings'), where('ownerId', '==', uid), limit(50));
+
+  const unsubBookings = onSnapshot(
+    bookingsQuery,
+    (snap) => {
+      const items: JobBooking[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          ownerId: String(d.ownerId),
+          customerName: String(d.customerName),
+          customerPhone: String(d.customerPhone),
+          vehicleOrJob: String(d.vehicleOrJob),
+          packageName: String(d.packageName),
+          basePrice: Number(d.basePrice),
+          specAddOn: Number(d.specAddOn),
+          miles: Number(d.miles),
+          travelFee: Number(d.travelFee),
+          totalAmount: Number(d.totalAmount),
+          timeSlot: String(d.timeSlot),
+          scheduledDate: String(d.scheduledDate),
+          status: d.status,
+          quoteAdjustmentNote:
+            typeof d.quoteAdjustmentNote === 'string' ? d.quoteAdjustmentNote : undefined,
+          createdAt: formatFirestoreDate(d.createdAt),
+          updatedAt: formatFirestoreDate(d.updatedAt),
+        };
+      });
+      onBookings(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
+  );
+
+  const unsubSub = onSnapshot(
+    doc(db, 'subscriptions', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onSubscription(null);
+        return;
+      }
+      const d = snap.data();
+      onSubscription({
+        ownerId: String(d.ownerId),
+        planId: d.planId,
+        planName: String(d.planName),
+        status: d.status,
+        setupFee: Number(d.setupFee),
+        monthlyAmount: Number(d.monthlyAmount),
+        maintenanceStatus:
+          d.maintenanceStatus === 'included' ||
+          d.maintenanceStatus === 'active' ||
+          d.maintenanceStatus === 'canceled'
+            ? d.maintenanceStatus
+            : undefined,
+        maintenanceMonthlyAmount:
+          typeof d.maintenanceMonthlyAmount === 'number'
+            ? Number(d.maintenanceMonthlyAmount)
+            : undefined,
+        maintenancePostContractRate:
+          typeof d.maintenancePostContractRate === 'number'
+            ? Number(d.maintenancePostContractRate)
+            : undefined,
+        maintenanceFirstMonthFree:
+          typeof d.maintenanceFirstMonthFree === 'boolean'
+            ? d.maintenanceFirstMonthFree
+            : undefined,
+        billingEmail: String(d.billingEmail),
+        cardBrand: String(d.cardBrand),
+        cardLast4: String(d.cardLast4),
+        gatewayMode: d.gatewayMode,
+        sessionRef: String(d.sessionRef),
+        nextBillingDate: String(d.nextBillingDate),
+        createdAt: formatFirestoreDate(d.createdAt),
+        updatedAt: formatFirestoreDate(d.updatedAt),
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, `subscriptions/${uid}`)
+  );
+
+  const invoicesQuery = query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(50));
+
+  const unsubInvoices = onSnapshot(
+    invoicesQuery,
+    (snap) => {
+      const items: InvoiceRecord[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          ownerId: String(d.ownerId),
+          planId: d.planId,
+          planName: String(d.planName),
+          amount: Number(d.amount),
+          description: String(d.description),
+          status: d.status,
+          cardLast4: String(d.cardLast4),
+          gatewayMode: d.gatewayMode,
+          createdAt: formatFirestoreDate(d.createdAt),
+        };
+      });
+      onInvoices(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'invoices')
+  );
+
+  return () => {
+    unsubEngine();
+    unsubBookings();
+    unsubSub();
+    unsubInvoices();
+  };
+}

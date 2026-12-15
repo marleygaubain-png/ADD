@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile for a Booked Solid Systems member or owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["client", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "BookingEngineConfig": {
+      "title": "BookingEngineConfig",
+      "description": "Custom quoting, travel-radius, and package configuration for a business owner's booking engine.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "trade": { "type": "string", "maxLength": 80 },
+        "baseCity": { "type": "string", "maxLength": 100 },
+        "freeMiles": { "type": "number" },
+        "ratePerMile": { "type": "number" },
+        "maxMiles": { "type": "number" },
+        "basicName": { "type": "string", "maxLength": 100 },
+        "basicPrice": { "type": "number" },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "fullPrice": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "businessName",
+        "trade",
+        "baseCity",
+        "freeMiles",
+        "ratePerMile",
+        "maxMiles",
+        "basicName",
+        "basicPrice",
+        "fullName",
+        "fullPrice",
+        "updatedAt"
+      ]
+    },
+    "JobBooking": {
+      "title": "JobBooking",
+      "description": "Scheduled mobile field job with itemized quote, mileage fee, and 2-way confirmation status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "vehicleOrJob": { "type": "string", "maxLength": 140 },
+        "packageName": { "type": "string", "maxLength": 100 },
+        "basePrice": { "type": "number" },
+        "specAddOn": { "type": "number" },
+        "miles": { "type": "number" },
+        "travelFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "timeSlot": { "type": "string", "maxLength": 30 },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": ["pending_quote", "quote_sent", "confirmed", "in_progress", "completed", "declined"]
+        },
+        "quoteAdjustmentNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "customerPhone",
+        "vehicleOrJob",
+        "packageName",
+        "basePrice",
+        "specAddOn",
+        "miles",
+        "travelFee",
+        "totalAmount",
+        "timeSlot",
+        "scheduledDate",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PreviewLead": {
+      "title": "PreviewLead",
+      "description": "Inbound 60-second custom preview request submitted from the Booked Solid Systems landing page.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "trade": { "type": "string", "maxLength": 80 },
+        "baseCity": { "type": "string", "maxLength": 100 },
+        "contact": { "type": "string", "maxLength": 100 },
+        "preferredPlan": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["new", "preview_sent", "converted", "archived"] },
+        "ownerNotes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "businessName",
+        "trade",
+        "baseCity",
+        "contact",
+        "preferredPlan",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubscriptionRecord": {
+      "title": "SubscriptionRecord",
+      "description": "Active or canceled Aubain Design and Digital plan and website maintenance subscription for a client account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["outright_build", "growth_plan"] },
+        "planName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["active", "canceled", "past_due"] },
+        "setupFee": { "type": "number" },
+        "monthlyAmount": { "type": "number" },
+        "maintenanceStatus": { "type": "string", "enum": ["included", "active", "canceled"] },
+        "maintenanceMonthlyAmount": { "type": "number" },
+        "maintenancePostContractRate": { "type": "number" },
+        "maintenanceFirstMonthFree": { "type": "boolean" },
+        "billingEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "cardBrand": { "type": "string", "maxLength": 30 },
+        "cardLast4": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "gatewayMode": { "type": "string", "enum": ["stripe", "sandbox"] },
+        "sessionRef": { "type": "string", "maxLength": 120 },
+        "nextBillingDate": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "planId",
+        "planName",
+        "status",
+        "setupFee",
+        "monthlyAmount",
+        "billingEmail",
+        "cardBrand",
+        "cardLast4",
+        "gatewayMode",
+        "sessionRef",
+        "nextBillingDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvoiceRecord": {
+      "title": "InvoiceRecord",
+      "description": "Immutable billing invoice receipt generated upon subscription checkout or renewal.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["outright_build", "growth_plan"] },
+        "planName": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["paid", "refunded"] },
+        "cardLast4": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "gatewayMode": { "type": "string", "enum": ["stripe", "sandbox"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "planId",
+        "planName",
+        "amount",
+        "description",
+        "status",
+        "cardLast4",
+        "gatewayMode",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles restricted to owner and verified admin."
+    },
+    "/engines/{userId}": {
+      "schema": { "$ref": "#/entities/BookingEngineConfig" },
+      "description": "Per-owner automated booking engine pricing and radius configurations."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/JobBooking" },
+      "description": "Customer job bookings scoped strictly by ownerId."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/PreviewLead" },
+      "description": "Private agency preview leads restricted strictly to verified agency admin."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/SubscriptionRecord" },
+      "description": "Subscription plan, maintenance status, and non-sensitive card summary per client account."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/InvoiceRecord" },
+      "description": "Immutable billing receipts scoped by ownerId."
+    }
+  }
+}

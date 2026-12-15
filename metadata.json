@@ -1,0 +1,6 @@
+{
+  "name": "Booked Solid Systems",
+  "description": "Custom quoting, flexible 1-hr and 2-hr booking blocks, subscription billing, and owner command dashboard engineered for any business type.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

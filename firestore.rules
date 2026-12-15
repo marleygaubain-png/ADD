@@ -1,0 +1,363 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'marleygaubain@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'businessName', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
+        && data.role in ['client', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEngineConfig(data) {
+      return data.keys().hasAll([
+        'ownerId', 'businessName', 'trade', 'baseCity',
+        'freeMiles', 'ratePerMile', 'maxMiles',
+        'basicName', 'basicPrice', 'fullName', 'fullPrice', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'trade', 'baseCity',
+          'freeMiles', 'ratePerMile', 'maxMiles',
+          'basicName', 'basicPrice', 'fullName', 'fullPrice', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && data.trade is string && data.trade.size() >= 1 && data.trade.size() <= 80
+        && data.baseCity is string && data.baseCity.size() >= 1 && data.baseCity.size() <= 100
+        && data.freeMiles is number && data.freeMiles >= 0 && data.freeMiles <= 100
+        && data.ratePerMile is number && data.ratePerMile >= 0 && data.ratePerMile <= 50
+        && data.maxMiles is number && data.maxMiles >= 5 && data.maxMiles <= 200
+        && data.basicName is string && data.basicName.size() >= 1 && data.basicName.size() <= 100
+        && data.basicPrice is number && data.basicPrice >= 1 && data.basicPrice <= 50000
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.fullPrice is number && data.fullPrice >= 1 && data.fullPrice <= 50000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJobBooking(data) {
+      return data.keys().hasAll([
+        'ownerId', 'customerName', 'customerPhone', 'vehicleOrJob',
+        'packageName', 'basePrice', 'specAddOn', 'miles', 'travelFee',
+        'totalAmount', 'timeSlot', 'scheduledDate', 'status', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'customerName', 'customerPhone', 'vehicleOrJob',
+          'packageName', 'basePrice', 'specAddOn', 'miles', 'travelFee',
+          'totalAmount', 'timeSlot', 'scheduledDate', 'status',
+          'quoteAdjustmentNote', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 3 && data.customerPhone.size() <= 40
+        && data.vehicleOrJob is string && data.vehicleOrJob.size() >= 1 && data.vehicleOrJob.size() <= 140
+        && data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 100
+        && data.basePrice is number && data.basePrice >= 0 && data.basePrice <= 50000
+        && data.specAddOn is number && data.specAddOn >= 0 && data.specAddOn <= 50000
+        && data.miles is number && data.miles >= 0 && data.miles <= 300
+        && data.travelFee is number && data.travelFee >= 0 && data.travelFee <= 5000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000
+        && data.timeSlot is string && data.timeSlot.size() >= 3 && data.timeSlot.size() <= 30
+        && data.scheduledDate is string && data.scheduledDate.size() >= 6 && data.scheduledDate.size() <= 20
+        && data.status in ['pending_quote', 'quote_sent', 'confirmed', 'in_progress', 'completed', 'declined']
+        && (!('quoteAdjustmentNote' in data) || (data.quoteAdjustmentNote is string && data.quoteAdjustmentNote.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreviewLead(data) {
+      return data.keys().hasAll([
+        'ownerId', 'businessName', 'trade', 'baseCity',
+        'contact', 'preferredPlan', 'status', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'trade', 'baseCity',
+          'contact', 'preferredPlan', 'status', 'ownerNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && data.trade is string && data.trade.size() >= 1 && data.trade.size() <= 80
+        && data.baseCity is string && data.baseCity.size() >= 1 && data.baseCity.size() <= 100
+        && data.contact is string && data.contact.size() >= 3 && data.contact.size() <= 100
+        && data.preferredPlan is string && data.preferredPlan.size() >= 1 && data.preferredPlan.size() <= 120
+        && data.status in ['new', 'preview_sent', 'converted', 'archived']
+        && (!('ownerNotes' in data) || (data.ownerNotes is string && data.ownerNotes.size() <= 400))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return data.keys().hasAll([
+        'ownerId', 'planId', 'planName', 'status', 'setupFee', 'monthlyAmount',
+        'billingEmail', 'cardBrand', 'cardLast4', 'gatewayMode', 'sessionRef',
+        'nextBillingDate', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'planId', 'planName', 'status', 'setupFee', 'monthlyAmount',
+          'maintenanceStatus', 'maintenanceMonthlyAmount', 'maintenancePostContractRate',
+          'maintenanceFirstMonthFree',
+          'billingEmail', 'cardBrand', 'cardLast4', 'gatewayMode', 'sessionRef',
+          'nextBillingDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.planId in ['outright_build', 'growth_plan']
+        && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100
+        && data.status in ['active', 'canceled', 'past_due']
+        && data.setupFee is number && data.setupFee >= 0 && data.setupFee <= 5000
+        && data.monthlyAmount is number && data.monthlyAmount >= 0 && data.monthlyAmount <= 5000
+        && (!('maintenanceStatus' in data) || data.maintenanceStatus in ['included', 'active', 'canceled'])
+        && (!('maintenanceMonthlyAmount' in data) || (data.maintenanceMonthlyAmount is number && data.maintenanceMonthlyAmount >= 0 && data.maintenanceMonthlyAmount <= 500))
+        && (!('maintenancePostContractRate' in data) || (data.maintenancePostContractRate is number && data.maintenancePostContractRate >= 0 && data.maintenancePostContractRate <= 500))
+        && (!('maintenanceFirstMonthFree' in data) || data.maintenanceFirstMonthFree is bool)
+        && data.billingEmail is string && data.billingEmail.size() >= 3 && data.billingEmail.size() <= 160
+        && data.cardBrand is string && data.cardBrand.size() >= 1 && data.cardBrand.size() <= 30
+        && data.cardLast4 is string && data.cardLast4.size() == 4 && data.cardLast4.matches('^[0-9]{4}$')
+        && data.gatewayMode in ['stripe', 'sandbox']
+        && data.sessionRef is string && data.sessionRef.size() >= 1 && data.sessionRef.size() <= 120
+        && data.nextBillingDate is string && data.nextBillingDate.size() >= 4 && data.nextBillingDate.size() <= 30
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+        'ownerId', 'planId', 'planName', 'amount', 'description',
+        'status', 'cardLast4', 'gatewayMode', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'planId', 'planName', 'amount', 'description',
+          'status', 'cardLast4', 'gatewayMode', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.planId in ['outright_build', 'growth_plan']
+        && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100
+        && data.amount is number && data.amount >= 0 && data.amount <= 20000
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 160
+        && data.status in ['paid', 'refunded']
+        && data.cardLast4 is string && data.cardLast4.size() == 4 && data.cardLast4.matches('^[0-9]{4}$')
+        && data.gatewayMode in ['stripe', 'sandbox']
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admins registry (read own doc only, no client writes)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // 2. Private User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'client' || isAdmin());
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Booking Engine Configurations
+    match /engines/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidEngineConfig(incoming())
+        && userId == request.auth.uid
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidEngineConfig(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessName', 'trade', 'baseCity', 'freeMiles', 'ratePerMile',
+              'maxMiles', 'basicName', 'basicPrice', 'fullName', 'fullPrice', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 4. Field Job Bookings
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidJobBooking(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidJobBooking(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && !(existing().status in ['completed', 'declined'])
+            && (
+              // Action: Status transition
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+              // Action: 2-Way Quote Adjustment
+              incoming().diff(existing()).affectedKeys().hasOnly(['specAddOn', 'totalAmount', 'status', 'quoteAdjustmentNote', 'updatedAt']) ||
+              // Action: Reschedule Slot
+              incoming().diff(existing()).affectedKeys().hasOnly(['timeSlot', 'scheduledDate', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(bookingId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Agency Custom Preview Leads (Strictly Isolated to Verified Agency Admin Only — Never Visible to Clients)
+    match /leads/{leadId} {
+      allow get: if isAdmin() && isValidId(leadId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(leadId)
+        && isValidPreviewLead(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(leadId)
+        && isValidPreviewLead(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(leadId);
+    }
+
+    // 6. Subscriptions (Client-Owned Plan & Optional Website Maintenance)
+    match /subscriptions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidSubscription(incoming())
+        && userId == request.auth.uid
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidSubscription(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && (
+              // Action: Cancel or Resume Subscription
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+              // Action: Toggle or Cancel Optional Website Maintenance Subscription
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'maintenanceStatus', 'maintenanceMonthlyAmount', 'monthlyAmount', 'updatedAt'
+              ]) ||
+              // Action: Switch / Upgrade Plan via Gateway
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'planId', 'planName', 'status', 'setupFee', 'monthlyAmount',
+                'maintenanceStatus', 'maintenanceMonthlyAmount', 'maintenancePostContractRate',
+                'maintenanceFirstMonthFree',
+                'billingEmail', 'cardBrand', 'cardLast4', 'gatewayMode',
+                'sessionRef', 'nextBillingDate', 'updatedAt'
+              ])
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 7. Invoices (Immutable Financial Receipts)
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+  }
+}

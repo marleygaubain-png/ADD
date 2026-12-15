@@ -1,0 +1,1139 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Booked Solid Systems | Automated Quoting & Booking Engines for Mobile Pros</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Space Grotesk -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Space Grotesk', 'sans-serif'],
+          },
+          colors: {
+            obsidian: '#090D16',
+            slateDark: '#111827',
+            emeraldGlow: '#10B981',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Custom styling for sleek dark-mode SaaS + rugged pro aesthetic */
+    body {
+      background-color: #090D16;
+      color: #F8FAFC;
+      overflow-x: hidden;
+    }
+
+    .glass-card {
+      background: rgba(17, 24, 39, 0.75);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .glass-card-emerald {
+      background: linear-gradient(145deg, rgba(16, 185, 129, 0.10) 0%, rgba(17, 24, 39, 0.88) 100%);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .bg-grid-pattern {
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    /* Custom Range Slider */
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      background: #1E293B;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #10B981;
+      cursor: pointer;
+      border: 3px solid #090D16;
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.7);
+      transition: transform 0.15s ease;
+    }
+    input[type=range]::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+    input[type=range]::-moz-range-thumb {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #10B981;
+      cursor: pointer;
+      border: 3px solid #090D16;
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.7);
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-emerald-500 selection:text-slate-950">
+
+  <!-- Ambient Top Background Glows -->
+  <div class="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+    <div class="absolute -top-40 left-1/2 -translate-x-1/2 w-[750px] h-[420px] bg-emerald-500/15 blur-[130px] rounded-full"></div>
+    <div class="absolute top-[35%] -right-48 w-[450px] h-[450px] bg-cyan-500/10 blur-[140px] rounded-full"></div>
+    <div class="absolute bottom-20 -left-48 w-[450px] h-[450px] bg-amber-500/10 blur-[140px] rounded-full"></div>
+  </div>
+
+  <!-- 1. STICKY TOP NAVBAR -->
+  <header class="sticky top-0 z-50 border-b border-white/10 bg-[#090D16]/85 backdrop-blur-xl">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between">
+      <!-- Brand Logo Mark -->
+      <a href="#" class="flex items-center gap-3 group">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-emerald-500/25 group-hover:scale-105 transition-transform">
+          <i data-lucide="calendar-check-2" class="w-5 h-5 text-slate-950 stroke-[2.5]"></i>
+        </div>
+        <div>
+          <span class="font-display font-bold text-lg sm:text-xl tracking-tight text-white block leading-none">
+            Booked Solid <span class="text-emerald-400">Systems</span>
+          </span>
+          <span class="text-[11px] text-slate-400 font-medium tracking-wider uppercase hidden sm:block mt-0.5">
+            Automated Field Booking Engines
+          </span>
+        </div>
+      </a>
+
+      <!-- Desktop Navigation Links -->
+      <nav class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
+        <a href="#simulator" class="hover:text-emerald-400 transition-colors">Live Simulator</a>
+        <a href="#features" class="hover:text-emerald-400 transition-colors">Features</a>
+        <a href="#case-study" class="hover:text-emerald-400 transition-colors">Case Study</a>
+        <a href="#pricing" class="hover:text-emerald-400 transition-colors">Pricing</a>
+      </nav>
+
+      <!-- Desktop CTA & Mobile Menu Toggle -->
+      <div class="flex items-center gap-3">
+        <a href="#mockup-form" class="hidden sm:inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm shadow-lg shadow-emerald-500/20 transition-all">
+          <span>Get a Free Mockup</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </a>
+        <button id="mobileMenuBtn" aria-label="Toggle Menu" class="md:hidden p-2.5 rounded-xl bg-slate-800/80 border border-white/10 text-slate-200 hover:text-emerald-400">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Dropdown Navigation -->
+    <div id="mobileMenu" class="hidden md:hidden border-t border-white/10 bg-[#0D1320] px-4 pt-3 pb-5 space-y-2">
+      <a href="#simulator" class="mobile-link block px-3 py-2.5 rounded-xl text-slate-200 hover:bg-white/5 font-medium">Live Simulator</a>
+      <a href="#features" class="mobile-link block px-3 py-2.5 rounded-xl text-slate-200 hover:bg-white/5 font-medium">Features</a>
+      <a href="#case-study" class="mobile-link block px-3 py-2.5 rounded-xl text-slate-200 hover:bg-white/5 font-medium">Case Study</a>
+      <a href="#pricing" class="mobile-link block px-3 py-2.5 rounded-xl text-slate-200 hover:bg-white/5 font-medium">Pricing</a>
+      <a href="#mockup-form" class="mobile-link block text-center mt-2 px-4 py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold">Get a Free 60-Sec Mockup</a>
+    </div>
+  </header>
+
+  <main class="relative z-10">
+
+    <!-- 2. HERO SECTION -->
+    <section class="relative pt-12 pb-16 sm:pt-20 sm:pb-24 bg-grid-pattern border-b border-white/5">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+        <!-- Punchy Badge -->
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs sm:text-sm font-semibold mb-6">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Built for Mobile Mechanics, Detailers &amp; Field Pros</span>
+        </div>
+
+        <!-- Headline -->
+        <h1 class="font-display font-bold text-3xl sm:text-5xl lg:text-6xl tracking-tight text-white max-w-4xl mx-auto leading-[1.12]">
+          Stop Quoting Jobs in Text Messages.
+          <span class="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent block mt-1 sm:mt-2">
+            Fill Your Route on Autopilot.
+          </span>
+        </h1>
+
+        <!-- Subheadline -->
+        <p class="mt-6 text-base sm:text-lg lg:text-xl text-slate-300 max-w-2xl mx-auto leading-relaxed">
+          Custom web booking engines with automated travel-radius fees, live VIN &amp; job sizing, real-time slot locking, and a private owner command portal.
+        </p>
+
+        <!-- Primary & Secondary CTAs -->
+        <div class="mt-8 sm:mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
+          <a href="#simulator" class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-base shadow-xl shadow-emerald-500/25 transition-all hover:-translate-y-0.5">
+            <i data-lucide="sliders" class="w-5 h-5"></i>
+            <span>Try the Live Quote Simulator</span>
+          </a>
+          <a href="https://skiptheshop.site" target="_blank" rel="noopener noreferrer" class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl glass-card hover:border-emerald-500/40 text-white font-semibold text-base transition-all hover:bg-slate-800/80">
+            <span>See Live Client Build</span>
+            <span class="text-emerald-400 font-mono text-sm">skiptheshop.site</span>
+            <i data-lucide="external-link" class="w-4 h-4 text-emerald-400"></i>
+          </a>
+        </div>
+
+        <!-- Trade Pills Bar -->
+        <div class="mt-12 pt-8 border-t border-white/10 max-w-4xl mx-auto">
+          <p class="text-xs uppercase tracking-widest text-slate-400 font-semibold mb-4">Engineered Specifically For</p>
+          <div class="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 text-xs sm:text-sm text-slate-300">
+            <span class="px-3.5 py-1.5 rounded-xl bg-slate-900/90 border border-white/10 flex items-center gap-1.5"><i data-lucide="wrench" class="w-3.5 h-3.5 text-emerald-400"></i> Mobile Mechanics</span>
+            <span class="px-3.5 py-1.5 rounded-xl bg-slate-900/90 border border-white/10 flex items-center gap-1.5"><i data-lucide="sparkles" class="w-3.5 h-3.5 text-cyan-400"></i> Mobile Detailing</span>
+            <span class="px-3.5 py-1.5 rounded-xl bg-slate-900/90 border border-white/10 flex items-center gap-1.5"><i data-lucide="sun" class="w-3.5 h-3.5 text-amber-400"></i> Window Tinting</span>
+            <span class="px-3.5 py-1.5 rounded-xl bg-slate-900/90 border border-white/10 flex items-center gap-1.5"><i data-lucide="droplets" class="w-3.5 h-3.5 text-sky-400"></i> Pressure Washing</span>
+            <span class="px-3.5 py-1.5 rounded-xl bg-slate-900/90 border border-white/10 flex items-center gap-1.5"><i data-lucide="file-signature" class="w-3.5 h-3.5 text-emerald-400"></i> Mobile Notaries</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. INTERACTIVE "TEST DRIVE THE ENGINE" LIVE SIMULATOR -->
+    <section id="simulator" class="py-16 sm:py-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="text-center max-w-3xl mx-auto mb-10 sm:mb-14">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs font-semibold uppercase tracking-wider mb-3">
+          <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
+          <span>Interactive Engine Demo</span>
+        </div>
+        <h2 class="font-display font-bold text-2xl sm:text-4xl text-white">
+          Test Drive How Your Customers Will Quote &amp; Book
+        </h2>
+        <p class="mt-3 text-slate-400 text-sm sm:text-base">
+          Tap through an actual Booked Solid widget below. Switch trades, trigger the 1-click AI VIN / size decoder, drag the travel mileage slider, and lock a time slot.
+        </p>
+      </div>
+
+      <!-- Industry Preset Tabs -->
+      <div class="flex flex-wrap justify-center gap-2 sm:gap-3 mb-8" id="industryTabs">
+        <button data-industry="mechanic" class="industry-tab px-4 py-2.5 rounded-xl font-semibold text-sm transition-all bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20 flex items-center gap-2">
+          <i data-lucide="wrench" class="w-4 h-4"></i>
+          <span>Mobile Oil / Mechanic</span>
+        </button>
+        <button data-industry="detailing" class="industry-tab px-4 py-2.5 rounded-xl font-semibold text-sm transition-all bg-slate-800/90 text-slate-300 border border-white/10 hover:border-emerald-500/40 flex items-center gap-2">
+          <i data-lucide="car" class="w-4 h-4"></i>
+          <span>Mobile Detailing</span>
+        </button>
+        <button data-industry="washing" class="industry-tab px-4 py-2.5 rounded-xl font-semibold text-sm transition-all bg-slate-800/90 text-slate-300 border border-white/10 hover:border-emerald-500/40 flex items-center gap-2">
+          <i data-lucide="droplets" class="w-4 h-4"></i>
+          <span>Pressure Washing</span>
+        </button>
+      </div>
+
+      <!-- Simulator Main Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+        <!-- Left Controls Column (7 cols) -->
+        <div class="lg:col-span-7 glass-card rounded-3xl p-5 sm:p-8 space-y-7">
+          
+          <!-- Step 1: Package Selector -->
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <label class="text-xs font-bold uppercase tracking-wider text-emerald-400">1. Select Service Tier</label>
+              <span id="simTradeBadge" class="text-xs text-slate-400 font-mono">Mobile Automotive Preset</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5" id="packageContainer">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Step 2: 1-Click AI VIN / Job-Size Decoder -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-slate-900/90 border border-white/10">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div>
+                <span class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                  <span id="decoderTitle">2. Live AI VIN &amp; Spec Decoder</span>
+                </span>
+                <p id="decoderSubtitle" class="text-xs text-slate-400 mt-0.5">Auto-detects engine oil capacity or oversize specs so you never eat extra parts cost.</p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-2.5 mt-3" id="decoderButtons">
+              <!-- Populated dynamically by JS -->
+            </div>
+
+            <!-- Decoded Spec Alert Pill -->
+            <div id="decodedResultBox" class="mt-3.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                <span id="decodedResultText">Standard Spec Selected — No oversize surcharge</span>
+              </div>
+              <span id="decodedPriceBadge" class="font-mono font-bold text-emerald-400">+$0.00</span>
+            </div>
+          </div>
+
+          <!-- Step 3: Automated Travel Radius Slider -->
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <label for="distanceSlider" class="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                3. Customer Drive Distance From Base
+              </label>
+              <div class="flex items-center gap-2">
+                <span id="distanceBadge" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-xs font-bold">
+                  4 Miles • FREE ZONE
+                </span>
+              </div>
+            </div>
+            <p class="text-xs text-slate-400 mb-4">
+              First <strong class="text-white">5 miles FREE</strong>, automatically adds <strong class="text-amber-400">$3.00/mile</strong> beyond your free radius.
+            </p>
+            <input type="range" id="distanceSlider" min="1" max="25" value="4" />
+            <div class="flex justify-between text-[11px] text-slate-500 font-mono mt-2">
+              <span>1 mi</span>
+              <span class="text-emerald-400">5 mi (Free Cutoff)</span>
+              <span>15 mi</span>
+              <span>25 mi Max</span>
+            </div>
+          </div>
+
+          <!-- Step 4: 7 AM - 7 PM Real-Time Slot Locking -->
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <label class="text-xs font-bold uppercase tracking-wider text-emerald-400">4. Real-Time 7 AM – 7 PM Slot Locking</label>
+              <span class="text-xs text-slate-400">Tap an open slot to lock</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5" id="timeSlotsContainer">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Right Live Itemized Receipt Column (5 cols) -->
+        <div class="lg:col-span-5 glass-card-emerald rounded-3xl p-6 sm:p-8 lg:sticky lg:top-28">
+          <div class="flex items-center justify-between pb-4 border-b border-white/10">
+            <div>
+              <span class="text-[11px] font-mono uppercase tracking-widest text-emerald-400 block">Live Customer Quote</span>
+              <h3 class="font-display font-bold text-xl text-white mt-0.5">Instant Booking Receipt</h3>
+            </div>
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300">
+              <i data-lucide="receipt" class="w-5 h-5"></i>
+            </div>
+          </div>
+
+          <!-- Line Items -->
+          <div class="py-5 space-y-3.5 text-sm border-b border-white/10">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <p class="text-slate-200 font-medium" id="receiptPkgName">Full Synthetic Oil Service</p>
+                <p class="text-xs text-slate-400" id="receiptPkgDesc">Includes oil, filter &amp; multi-point check</p>
+              </div>
+              <span class="font-mono font-semibold text-white" id="receiptPkgPrice">$95.00</span>
+            </div>
+
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <p class="text-slate-200 font-medium" id="receiptSpecName">AI Decoded Spec Adjustment</p>
+                <p class="text-xs text-slate-400" id="receiptSpecDesc">Standard 5-Quart Capacity</p>
+              </div>
+              <span class="font-mono font-semibold text-emerald-300" id="receiptSpecPrice">$0.00</span>
+            </div>
+
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <p class="text-slate-200 font-medium">Radius Travel Calculation</p>
+                <p class="text-xs text-slate-400" id="receiptMilesDesc">4 miles total (Inside 5-mi free zone)</p>
+              </div>
+              <span class="font-mono font-semibold text-amber-300" id="receiptMilesPrice">$0.00</span>
+            </div>
+
+            <div class="flex items-center justify-between pt-2 border-t border-white/5">
+              <span class="text-xs text-slate-400">Locked Arrival Window</span>
+              <span id="receiptSlotBadge" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-xs font-semibold flex items-center gap-1.5">
+                <i data-lucide="lock" class="w-3 h-3"></i>
+                <span id="receiptSlotText">9:00 AM • Slot Locked</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- Total Estimate -->
+          <div class="py-5 flex items-baseline justify-between">
+            <div>
+              <span class="text-xs uppercase tracking-wider text-slate-400 font-semibold block">Estimated Total</span>
+              <span class="text-[11px] text-emerald-400">Zero back-and-forth texts required</span>
+            </div>
+            <div class="text-right">
+              <span id="receiptTotal" class="font-display font-bold text-3xl sm:text-4xl text-white">$95.00</span>
+            </div>
+          </div>
+
+          <!-- Interactive Simulate Booking Button -->
+          <button id="simulateBookBtn" class="w-full py-3.5 px-5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/25 transition-all flex items-center justify-center gap-2">
+            <i data-lucide="zap" class="w-4 h-4"></i>
+            <span>Simulate 1-Tap Customer Booking</span>
+          </button>
+
+          <!-- Simulated Toast Notification -->
+          <div id="simToast" class="hidden mt-4 p-3.5 rounded-2xl bg-slate-950/90 border border-emerald-500/40 text-xs text-slate-200 space-y-1">
+            <div class="flex items-center gap-2 text-emerald-400 font-bold">
+              <i data-lucide="bell-ring" class="w-4 h-4"></i>
+              <span>Owner Portal Instant Alert Triggered!</span>
+            </div>
+            <p id="simToastDetails" class="text-slate-300 leading-relaxed"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 4-PILLAR FEATURE BREAKDOWN GRID -->
+    <section id="features" class="py-16 sm:py-24 border-t border-white/5 bg-[#0B101B]/70">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center max-w-3xl mx-auto mb-12 sm:mb-16">
+          <span class="text-xs font-bold uppercase tracking-widest text-emerald-400">Built Like A Toolbox, Not A Brochure</span>
+          <h2 class="font-display font-bold text-2xl sm:text-4xl text-white mt-2">
+            Four Systems Protecting Your Time &amp; Profit Margins
+          </h2>
+          <p class="mt-3 text-slate-400 text-sm sm:text-base">
+            Generic Wix websites still force you to text quotes back and forth at 9 PM. Every Booked Solid build comes wired with real dispatch math.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+          <!-- Pillar 1 -->
+          <div class="glass-card rounded-3xl p-6 sm:p-8 hover:border-emerald-500/40 transition-all group">
+            <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-5 group-hover:scale-105 transition-transform">
+              <i data-lucide="map-pin" class="w-6 h-6"></i>
+            </div>
+            <h3 class="font-display font-bold text-xl text-white mb-2">
+              Automated Radius &amp; Mileage Math
+            </h3>
+            <p class="text-slate-300 text-sm sm:text-base leading-relaxed">
+              Set your home base zip code, free travel zone (e.g., 5 miles free), and automatic per-mile fee beyond that cutoff. Stop burning gas and losing 45 minutes of drive time for free.
+            </p>
+          </div>
+
+          <!-- Pillar 2 -->
+          <div class="glass-card rounded-3xl p-6 sm:p-8 hover:border-amber-500/40 transition-all group">
+            <div class="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-5 group-hover:scale-105 transition-transform">
+              <i data-lucide="scan-line" class="w-6 h-6"></i>
+            </div>
+            <h3 class="font-display font-bold text-xl text-white mb-2">
+              AI VIN &amp; Job-Size Decoding
+            </h3>
+            <p class="text-slate-300 text-sm sm:text-base leading-relaxed">
+              Eliminate wrong oil filters, 8-quart V8 surprises, or underquoted 3-row SUVs. Customers enter a VIN or property size and your engine automatically prices the exact parts, oil, and mileage add-ons.
+            </p>
+          </div>
+
+          <!-- Pillar 3 -->
+          <div class="glass-card rounded-3xl p-6 sm:p-8 hover:border-cyan-500/40 transition-all group">
+            <div class="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 mb-5 group-hover:scale-105 transition-transform">
+              <i data-lucide="clock" class="w-6 h-6"></i>
+            </div>
+            <h3 class="font-display font-bold text-xl text-white mb-2">
+              2-Way Quote Confirmation &amp; 7 AM–7 PM Slot Locking
+            </h3>
+            <p class="text-slate-300 text-sm sm:text-base leading-relaxed">
+              Need to adjust a quote for an extra skid plate or heavy stain? Send a 2-way quote update that customers confirm or decline in one tap—while hourly 7 AM–7 PM slot locking prevents double-bookings.
+            </p>
+          </div>
+
+          <!-- Pillar 4 -->
+          <div class="glass-card rounded-3xl p-6 sm:p-8 hover:border-emerald-500/40 transition-all group">
+            <div class="w-12 h-12 rounded-2xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 mb-5 group-hover:scale-105 transition-transform">
+              <i data-lucide="layout-dashboard" class="w-6 h-6"></i>
+            </div>
+            <h3 class="font-display font-bold text-xl text-white mb-2">
+              Private Owner Command Portal
+            </h3>
+            <p class="text-slate-300 text-sm sm:text-base leading-relaxed">
+              Ditch scattered Instagram DMs and sticky notes. Log into your mobile-friendly backend dashboard with job statuses, customer vehicle specs, photo sync, and full daily schedule control.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. FEATURED LIVE CASE STUDY — SKIP THE SHOP L.L.C. -->
+    <section id="case-study" class="py-16 sm:py-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="glass-card rounded-3xl p-6 sm:p-10 lg:p-12 border border-emerald-500/25 relative overflow-hidden">
+        <!-- Subtle Accent Glow -->
+        <div class="absolute -top-24 -right-24 w-80 h-80 bg-emerald-500/10 blur-3xl rounded-full pointer-events-none"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <!-- Left Story & Deliverables (7 cols) -->
+          <div class="lg:col-span-7 space-y-6">
+            <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold tracking-wider uppercase">
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              <span>LIVE CLIENT SPOTLIGHT • MOBILE AUTOMOTIVE</span>
+            </div>
+
+            <div>
+              <h2 class="font-display font-bold text-2xl sm:text-4xl text-white">
+                Skip The Shop L.L.C.
+              </h2>
+              <p class="text-emerald-400 font-medium text-sm sm:text-base mt-1 flex items-center gap-1.5">
+                <i data-lucide="navigation" class="w-4 h-4"></i>
+                <span>Serving Herriman, West Valley, Lehi &amp; Riverton, UT</span>
+              </p>
+            </div>
+
+            <p class="text-slate-300 text-sm sm:text-base leading-relaxed">
+              Launching a mobile oil change &amp; maintenance service meant every minute spent manually decoding VINs or calculating drive miles across the Salt Lake &amp; Utah County corridor ate directly into labor margins. Booked Solid Systems engineered their complete production booking web app from the ground up.
+            </p>
+
+            <!-- Key Deliverables Checklist -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
+              <div class="flex items-start gap-2.5 text-sm text-slate-200">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+                <span><strong>Dual-Tier Packages:</strong> Basic &amp; Full Service tiers with transparent synthetic pricing</span>
+              </div>
+              <div class="flex items-start gap-2.5 text-sm text-slate-200">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+                <span><strong>Live VIN Decoding:</strong> Optional AI VIN lookup + mileage-based maintenance add-ons</span>
+              </div>
+              <div class="flex items-start gap-2.5 text-sm text-slate-200">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+                <span><strong>Hidden 25-Mile Radius Engine:</strong> Auto-calculates travel fees outside Herriman free zone</span>
+              </div>
+              <div class="flex items-start gap-2.5 text-sm text-slate-200">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+                <span><strong>2-Way Quote Approvals:</strong> Customers confirm or decline updated quotes in one click</span>
+              </div>
+              <div class="flex items-start gap-2.5 text-sm text-slate-200">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+                <span><strong>7 AM–7 PM Slot Locking:</strong> Real-time hourly calendar locks prevent double-booking</span>
+              </div>
+              <div class="flex items-start gap-2.5 text-sm text-slate-200">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+                <span><strong>Private Owner Portal:</strong> Backend admin dashboard with live photo sync</span>
+              </div>
+            </div>
+
+            <div class="pt-3">
+              <a href="https://skiptheshop.site" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-white hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-all shadow-lg">
+                <span>View Live Production Site</span>
+                <span class="font-mono text-xs bg-slate-950/10 px-2 py-0.5 rounded-md">skiptheshop.site</span>
+                <i data-lucide="arrow-up-right" class="w-4 h-4"></i>
+              </a>
+            </div>
+          </div>
+
+          <!-- Right Styled Visual App Mockup Card (5 cols) -->
+          <div class="lg:col-span-5">
+            <div class="rounded-2xl bg-[#070A11] border border-white/15 shadow-2xl overflow-hidden">
+              <!-- Browser Top Bar -->
+              <div class="px-4 py-3 bg-slate-900 border-b border-white/10 flex items-center justify-between">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80"></span>
+                  <span class="w-2.5 h-2.5 rounded-full bg-amber-400/80"></span>
+                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-400/80"></span>
+                </div>
+                <div class="px-3 py-1 rounded-lg bg-slate-950 border border-white/10 text-[11px] font-mono text-emerald-400 flex items-center gap-1.5">
+                  <i data-lucide="lock" class="w-3 h-3"></i>
+                  <span>https://skiptheshop.site</span>
+                </div>
+                <span class="text-[10px] font-mono text-slate-500">LIVE</span>
+              </div>
+
+              <!-- Mockup UI Body -->
+              <div class="p-5 space-y-4">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-amber-400">Driveway Oil Change • Utah</span>
+                    <h4 class="font-display font-bold text-lg text-white">Skip The Shop L.L.C.</h4>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-semibold">7AM–7PM Open</span>
+                </div>
+
+                <!-- Simulated VIN Decoded Card -->
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-white/10 space-y-2">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-slate-400 font-mono">VIN: 1FTEW1E5...</span>
+                    <span class="text-emerald-400 font-semibold flex items-center gap-1"><i data-lucide="check" class="w-3.5 h-3.5"></i> AI Decoded</span>
+                  </div>
+                  <p class="text-xs font-semibold text-white">2020 Ford F-150 • 5.0L V8 (Full Synthetic)</p>
+                  <div class="flex flex-wrap gap-1.5 pt-1">
+                    <span class="px-2 py-0.5 rounded-md bg-white/5 text-[11px] text-slate-300">Full Service Tier</span>
+                    <span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-[11px] text-amber-300">+High-Mileage Check</span>
+                  </div>
+                </div>
+
+                <!-- Simulated Radius & Two-Way Status -->
+                <div class="grid grid-cols-2 gap-2.5 text-xs">
+                  <div class="p-3 rounded-xl bg-slate-900/70 border border-white/5">
+                    <span class="text-slate-400 block text-[11px]">Service Zone</span>
+                    <span class="text-white font-semibold mt-0.5 block">Herriman → Lehi</span>
+                    <span class="text-emerald-400 text-[11px] font-mono">25-Mi Radius Active</span>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/70 border border-white/5">
+                    <span class="text-slate-400 block text-[11px]">Quote Status</span>
+                    <span class="text-cyan-300 font-semibold mt-0.5 block">Customer Confirmed</span>
+                    <span class="text-slate-400 text-[11px] font-mono">Photo Sync Ready</span>
+                  </div>
+                </div>
+
+                <!-- Footer Credit Preview -->
+                <div class="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Owner Portal Connected</span>
+                  <span class="text-emerald-400 font-semibold">Booking Engine by Booked Solid Systems</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. TRANSPARENT 2-TIER PRICING SECTION -->
+    <section id="pricing" class="py-16 sm:py-24 border-t border-white/5 bg-[#0B101B]/80">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center max-w-3xl mx-auto mb-12 sm:mb-16">
+          <span class="text-xs font-bold uppercase tracking-widest text-emerald-400">Straightforward Tradesman Pricing</span>
+          <h2 class="font-display font-bold text-2xl sm:text-4xl text-white mt-2">
+            Two Ways to Launch Your Booking Engine
+          </h2>
+          <p class="mt-3 text-slate-400 text-sm sm:text-base">
+            Pay once and own your custom engine outright, or get live for just $150 upfront and let your first two booked jobs cover the monthly subscription.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
+          <!-- Card 1: The Outright Build -->
+          <div class="glass-card rounded-3xl p-7 sm:p-9 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-4">
+                <h3 class="font-display font-bold text-xl sm:text-2xl text-white">The Outright Build</h3>
+                <span class="px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300">
+                  100% Code Ownership
+                </span>
+              </div>
+              <p class="text-sm text-slate-400">
+                Best for established mobile pros who want to own their asset outright with ultra-low $50/mo ongoing support.
+              </p>
+
+              <div class="my-6 pb-6 border-b border-white/10">
+                <div class="flex items-baseline gap-2">
+                  <span class="font-display font-bold text-4xl sm:text-5xl text-white">$1,200</span>
+                  <span class="text-slate-400 text-sm font-medium">one-time build</span>
+                </div>
+                <p class="text-xs text-emerald-400 font-medium mt-2">
+                  50% deposit ($600) to start • 50% ($600) at launch + <strong>$50/mo</strong> Care &amp; Maintenance Plan
+                </p>
+              </div>
+
+              <ul class="space-y-3.5 text-sm text-slate-200">
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Full custom quoting, travel-radius &amp; slot-locking booking engine</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Private Owner Command Portal with job management &amp; photo sync</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Optional AI VIN decoder or property/job-size estimator integration</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>2 full design &amp; pricing revision rounds before launch</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span><strong>$50/mo Care Plan:</strong> Managed hosting, price/menu tweaks &amp; ongoing tech support</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>You own the completed build outright upon launch payment</span>
+                </li>
+              </ul>
+            </div>
+
+            <a href="#mockup-form" data-plan="Outright Build ($1,200 + $50/mo)" class="plan-select-btn mt-8 w-full py-4 px-6 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-white font-bold text-sm text-center transition-all">
+              Request Preview for Outright Build
+            </a>
+          </div>
+
+          <!-- Card 2: Zero-Down Growth Plan (Highlighted) -->
+          <div class="glass-card-emerald rounded-3xl p-7 sm:p-9 flex flex-col justify-between relative shadow-2xl shadow-emerald-500/10">
+            <div class="absolute -top-3.5 right-6 px-3.5 py-1 rounded-full bg-emerald-400 text-slate-950 font-bold text-xs uppercase tracking-wider shadow-lg">
+              Most Popular • Low Upfront
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-4">
+                <h3 class="font-display font-bold text-xl sm:text-2xl text-white">Zero-Down Growth Plan</h3>
+              </div>
+              <p class="text-sm text-slate-300">
+                Keep cash in your truck and tools. Get your custom automated booking system live for just $150 down.
+              </p>
+
+              <div class="my-6 pb-6 border-b border-white/15">
+                <div class="flex items-baseline gap-2">
+                  <span class="font-display font-bold text-4xl sm:text-5xl text-white">$149</span>
+                  <span class="text-slate-300 text-sm font-medium">/ month</span>
+                </div>
+                <p class="text-xs text-emerald-300 font-medium mt-2">
+                  Just <strong>$150 one-time setup fee</strong> • 12-month agreement
+                </p>
+              </div>
+
+              <ul class="space-y-3.5 text-sm text-slate-100">
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Complete custom booking engine + automated mileage radius math</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Private Owner Command Portal + 2-way customer quote approvals</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span><strong>Unlimited</strong> service menu &amp; pricing updates whenever your rates change</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Priority text &amp; call tech support + managed cloud hosting included</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <i data-lucide="check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+                  <span>Flexible option to buy out your codebase outright anytime</span>
+                </li>
+              </ul>
+            </div>
+
+            <a href="#mockup-form" data-plan="Zero-Down Growth Plan ($150 Setup + $149/mo)" class="plan-select-btn mt-8 w-full py-4 px-6 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm text-center shadow-lg shadow-emerald-500/25 transition-all">
+              Start With $150 Setup — Get Free Mockup
+            </a>
+          </div>
+        </div>
+
+        <!-- Clean Ownership Note -->
+        <div class="mt-8 p-4 sm:p-5 rounded-2xl bg-slate-900/80 border border-white/10 text-center max-w-3xl mx-auto flex flex-col sm:flex-row items-center justify-center gap-2.5 text-xs sm:text-sm text-slate-300">
+          <i data-lucide="shield-check" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+          <span><strong>Zero hidden markups</strong> — clients keep 100% ownership of their own domain name &amp; direct API billing.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. "GET A FREE 60-SECOND CUSTOM PREVIEW" LEAD CAPTURE SECTION -->
+    <section id="mockup-form" class="py-16 sm:py-24 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="glass-card rounded-3xl p-6 sm:p-10 lg:p-12 border border-white/15">
+        <div class="text-center max-w-2xl mx-auto mb-8">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold uppercase tracking-wider mb-3">
+            <i data-lucide="video" class="w-3.5 h-3.5"></i>
+            <span>See It With Your Logo Before Paying A Dime</span>
+          </div>
+          <h2 class="font-display font-bold text-2xl sm:text-4xl text-white">
+            Get a Free 60-Second Custom Preview
+          </h2>
+          <p class="mt-2.5 text-slate-400 text-sm sm:text-base">
+            Drop your business info below. We’ll plug your brand colors, city radius, and packages into a working engine and text or DM you a 60-second walkthrough video.
+          </p>
+        </div>
+
+        <!-- Interactive Lead Form -->
+        <form id="leadCaptureForm" class="space-y-5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div>
+              <label for="bizName" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Business Name *</label>
+              <input type="text" id="bizName" required placeholder="e.g., Apex Mobile Detailing" class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-white/15 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-400" />
+            </div>
+
+            <div>
+              <label for="bizTrade" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Your Mobile Trade *</label>
+              <select id="bizTrade" required class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-white/15 text-white text-sm focus:outline-none focus:border-emerald-400">
+                <option value="Mobile Mechanic">Mobile Mechanic / Oil Change</option>
+                <option value="Mobile Detailing">Mobile Detailing</option>
+                <option value="Window Tinting">Mobile Window Tinting</option>
+                <option value="Pressure Washing">Pressure Washing / Soft Wash</option>
+                <option value="Mobile Notary">Mobile Notary</option>
+                <option value="Other Field Service">Other Mobile Service</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div>
+              <label for="bizCity" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Base City &amp; State *</label>
+              <input type="text" id="bizCity" required placeholder="e.g., Lakeland, FL or Herriman, UT" class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-white/15 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-400" />
+            </div>
+
+            <div>
+              <label for="bizContact" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Cell Number or Instagram @Handle *</label>
+              <input type="text" id="bizContact" required placeholder="(863) 555-0199 or @apexdetailfl" class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-white/15 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-400" />
+            </div>
+          </div>
+
+          <div>
+            <label for="preferredPlan" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Preferred Launch Tier</label>
+            <select id="preferredPlan" class="w-full px-4 py-3.5 rounded-xl bg-slate-950/90 border border-white/15 text-white text-sm focus:outline-none focus:border-emerald-400">
+              <option value="Zero-Down Growth Plan ($150 Setup + $149/mo)">Zero-Down Growth Plan ($150 Setup + $149/mo)</option>
+              <option value="Outright Build ($1,200 + $50/mo)">The Outright Build ($1,200 One-Time + $50/mo Care)</option>
+              <option value="Not sure yet — just show me the preview">Not sure yet — send the 60-sec preview first</option>
+            </select>
+          </div>
+
+          <button type="submit" class="w-full py-4 px-6 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-base shadow-xl shadow-emerald-500/20 transition-all flex items-center justify-center gap-2">
+            <span>Send My Free 60-Second Custom Preview</span>
+            <i data-lucide="send" class="w-4 h-4"></i>
+          </button>
+        </form>
+
+        <!-- Instant Confirmation State (Hidden until submit) -->
+        <div id="formSuccessState" class="hidden text-center py-6 space-y-5">
+          <div class="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 mx-auto">
+            <i data-lucide="check-circle-2" class="w-9 h-9"></i>
+          </div>
+          <div>
+            <h3 class="font-display font-bold text-2xl text-white" id="successHeadline">Preview Request Locked In!</h3>
+            <p class="text-slate-300 text-sm sm:text-base mt-2 max-w-lg mx-auto" id="successSubtext"></p>
+          </div>
+
+          <!-- What Happens Next Steps -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-left pt-2">
+            <div class="p-4 rounded-2xl bg-slate-900/90 border border-white/10">
+              <span class="text-xs font-mono font-bold text-emerald-400">STEP 01</span>
+              <p class="text-xs text-slate-200 font-semibold mt-1">We Configure Your Radius</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">We load your base city, brand colors, and trade packages into our master engine.</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-slate-900/90 border border-white/10">
+              <span class="text-xs font-mono font-bold text-emerald-400">STEP 02</span>
+              <p class="text-xs text-slate-200 font-semibold mt-1">60-Sec Video Walkthrough</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">We record a real quote calculation with your logo and text/DM it straight to you.</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-slate-900/90 border border-white/10">
+              <span class="text-xs font-mono font-bold text-emerald-400">STEP 03</span>
+              <p class="text-xs text-slate-200 font-semibold mt-1">Go Live in Days, Not Months</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">Love it? Point your domain and start locking slots automatically.</p>
+            </div>
+          </div>
+
+          <button id="resetFormBtn" type="button" class="inline-flex items-center gap-2 text-xs text-emerald-400 hover:text-emerald-300 font-semibold pt-2">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+            <span>Submit another business preview</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 8. CLEAN FOOTER -->
+  <footer class="border-t border-white/10 bg-[#060910] py-12">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-8 pb-8 border-b border-white/10">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center">
+              <i data-lucide="calendar-check-2" class="w-4 h-4 text-slate-950 stroke-[2.5]"></i>
+            </div>
+            <span class="font-display font-bold text-lg text-white">Booked Solid <span class="text-emerald-400">Systems</span></span>
+          </div>
+          <p class="text-sm text-slate-400 mt-2">
+            Custom Booking Engines That Fill Your Route on Autopilot.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap gap-6 text-sm text-slate-300 font-medium">
+          <a href="#simulator" class="hover:text-emerald-400 transition-colors">Live Simulator</a>
+          <a href="#features" class="hover:text-emerald-400 transition-colors">Features</a>
+          <a href="#case-study" class="hover:text-emerald-400 transition-colors">Skip The Shop Case Study</a>
+          <a href="#pricing" class="hover:text-emerald-400 transition-colors">Pricing</a>
+          <a href="#mockup-form" class="text-emerald-400 hover:text-emerald-300 transition-colors">Free Mockup</a>
+        </div>
+      </div>
+
+      <div class="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <p>&copy; 2026 Booked Solid Systems. All rights reserved.</p>
+        <p>Featured Live Production Build: <a href="https://skiptheshop.site" target="_blank" rel="noopener noreferrer" class="text-slate-300 hover:text-emerald-400 underline">skiptheshop.site</a></p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- INTERACTIVE JAVASCRIPT LOGIC -->
+  <script>
+    // Initialize Lucide icons
+    lucide.createIcons();
+
+    // Mobile Menu Toggle Logic
+    const mobileMenuBtn = document.getElementById('mobileMenuBtn');
+    const mobileMenu = document.getElementById('mobileMenu');
+    mobileMenuBtn.addEventListener('click', () => {
+      mobileMenu.classList.toggle('hidden');
+    });
+    document.querySelectorAll('.mobile-link').forEach(link => {
+      link.addEventListener('click', () => mobileMenu.classList.add('hidden'));
+    });
+
+    // Simulator Preset Data for 3 Mobile Service Industries
+    const INDUSTRY_DATA = {
+      mechanic: {
+        badge: 'Mobile Automotive Preset',
+        decoderTitle: '2. Live AI VIN & Oil Capacity Decoder',
+        decoderSubtitle: 'Simulates decoding a customer VIN so V8 trucks & high-mileage add-ons price automatically.',
+        packages: [
+          { id: 'basic', name: 'Basic Synthetic Oil Service', desc: 'Up to 5 qts full synthetic + OEM filter', price: 79 },
+          { id: 'full', name: 'Full Maintenance Service', desc: 'Full synthetic oil, filter, fluids & 15-pt check', price: 115 }
+        ],
+        specs: [
+          { id: 'civic', label: 'Decode: 2022 Honda Civic 2.0L', note: 'VIN Decoded: 2022 Civic (4.4 Qt Standard Capacity)', addPrice: 0 },
+          { id: 'f150', label: 'Decode: 2020 Ford F-150 5.0L V8', note: 'VIN Decoded: 2020 F-150 5.0L V8 (+3 Extra Qts & Heavy Filter)', addPrice: 28 }
+        ]
+      },
+      detailing: {
+        badge: 'Mobile Detailing Preset',
+        decoderTitle: '2. Vehicle Size & 3-Row SUV Decoder',
+        decoderSubtitle: 'Prevents customers booking compact sedan prices for lifted trucks or 3-row family SUVs.',
+        packages: [
+          { id: 'basic', name: 'Express Driveway Wash & Vac', desc: 'Foam cannon hand wash, wheels & interior vac', price: 110 },
+          { id: 'full', name: 'Full Interior Shampoo & Wax', desc: 'Deep steam extraction, leather care & sealant', price: 225 }
+        ],
+        specs: [
+          { id: 'coupe', label: 'Decode: 2022 Honda Civic Sedan', note: 'Vehicle Classified: Standard 4-Door Sedan', addPrice: 0 },
+          { id: 'truck', label: 'Decode: 2020 Ford F-150 SuperCrew', note: 'Vehicle Classified: Full-Size Crew Cab Truck (+Oversize Tier)', addPrice: 45 }
+        ]
+      },
+      washing: {
+        badge: 'Pressure Washing Preset',
+        decoderTitle: '2. Driveway / Lot Size Estimator',
+        decoderSubtitle: 'Auto-scales chemical & surface-cleaner time for 3-car driveways and oil stain treatments.',
+        packages: [
+          { id: 'basic', name: 'Driveway & Sidewalk Concrete Wash', desc: 'Commercial surface cleaner + post-treatment', price: 145 },
+          { id: 'full', name: 'Full House Soft Wash + Driveway', desc: 'Siding algae wash, walkways & driveway package', price: 295 }
+        ],
+        specs: [
+          { id: 'std', label: 'Standard 2-Car Driveway (~450 sq ft)', note: 'Standard 2-Car Residential Slab', addPrice: 0 },
+          { id: 'xl', label: 'Oversize 3-Car + Rust/Oil Degreaser', note: 'Oversize Concrete + Hot Degreaser Add-On', addPrice: 65 }
+        ]
+      }
+    };
+
+    const TIME_SLOTS = [
+      { time: '7:00 AM', booked: true },
+      { time: '9:00 AM', booked: false },
+      { time: '11:00 AM', booked: false },
+      { time: '1:00 PM', booked: true },
+      { time: '3:00 PM', booked: false },
+      { time: '5:00 PM', booked: false }
+    ];
+
+    // Active Simulator State
+    let simState = {
+      industry: 'mechanic',
+      selectedPkgIndex: 1,
+      selectedSpecIndex: 0,
+      miles: 4,
+      lockedSlot: '9:00 AM'
+    };
+
+    // DOM References
+    const packageContainer = document.getElementById('packageContainer');
+    const decoderButtons = document.getElementById('decoderButtons');
+    const distanceSlider = document.getElementById('distanceSlider');
+    const timeSlotsContainer = document.getElementById('timeSlotsContainer');
+    const simToast = document.getElementById('simToast');
+
+    function calculateTravelFee(miles) {
+      return miles <= 5 ? 0 : (miles - 5) * 3;
+    }
+
+    function renderSimulator() {
+      const data = INDUSTRY_DATA[simState.industry];
+
+      // Update headers
+      document.getElementById('simTradeBadge').textContent = data.badge;
+      document.getElementById('decoderTitle').textContent = data.decoderTitle;
+      document.getElementById('decoderSubtitle').textContent = data.decoderSubtitle;
+
+      // Render Packages
+      packageContainer.innerHTML = '';
+      data.packages.forEach((pkg, idx) => {
+        const active = idx === simState.selectedPkgIndex;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `text-left p-4 rounded-2xl border transition-all ${
+          active
+            ? 'bg-emerald-500/15 border-emerald-400 shadow-lg shadow-emerald-500/10'
+            : 'bg-slate-900/70 border-white/10 hover:border-white/25'
+        }`;
+        btn.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-sm text-white">${pkg.name}</span>
+            <span class="font-mono font-bold text-sm ${active ? 'text-emerald-300' : 'text-slate-300'}">$${pkg.price}</span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">${pkg.desc}</p>
+        `;
+        btn.addEventListener('click', () => {
+          simState.selectedPkgIndex = idx;
+          simToast.classList.add('hidden');
+          renderSimulator();
+        });
+        packageContainer.appendChild(btn);
+      });
+
+      // Render AI VIN / Spec Decoder Buttons
+      decoderButtons.innerHTML = '';
+      data.specs.forEach((spec, idx) => {
+        const active = idx === simState.selectedSpecIndex;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all flex items-center gap-1.5 ${
+          active
+            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md'
+            : 'bg-slate-800 text-slate-200 border-white/10 hover:border-amber-400/50'
+        }`;
+        btn.innerHTML = `<span>⚡ ${spec.label}</span>`;
+        btn.addEventListener('click', () => {
+          simState.selectedSpecIndex = idx;
+          simToast.classList.add('hidden');
+          renderSimulator();
+        });
+        decoderButtons.appendChild(btn);
+      });
+
+      const activeSpec = data.specs[simState.selectedSpecIndex];
+      document.getElementById('decodedResultText').textContent = activeSpec.note;
+      document.getElementById('decodedPriceBadge').textContent = `+$${activeSpec.addPrice.toFixed(2)}`;
+
+      // Render Distance Slider & Badge
+      const travelFee = calculateTravelFee(simState.miles);
+      const distanceBadge = document.getElementById('distanceBadge');
+      if (simState.miles <= 5) {
+        distanceBadge.textContent = `${simState.miles} Miles • FREE ZONE ($0)`;
+        distanceBadge.className = 'px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-xs font-bold';
+      } else {
+        const billableMiles = simState.miles - 5;
+        distanceBadge.textContent = `${simState.miles} Mi (${billableMiles} mi × $3 = +$${travelFee})`;
+        distanceBadge.className = 'px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold';
+      }
+
+      // Render 7 AM - 7 PM Time Slots
+      timeSlotsContainer.innerHTML = '';
+      TIME_SLOTS.forEach(slot => {
+        const isLockedByUser = simState.lockedSlot === slot.time;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+
+        if (slot.booked) {
+          btn.disabled = true;
+          btn.className = 'py-2.5 px-3 rounded-xl bg-slate-900/40 border border-white/5 text-slate-600 text-xs font-mono line-through cursor-not-allowed';
+          btn.textContent = `${slot.time} • Taken`;
+        } else if (isLockedByUser) {
+          btn.className = 'py-2.5 px-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs font-mono shadow-md shadow-emerald-500/20 flex items-center justify-center gap-1.5';
+          btn.innerHTML = `<span>🔒 ${slot.time} Locked</span>`;
+        } else {
+          btn.className = 'py-2.5 px-3 rounded-xl bg-slate-900 border border-white/10 hover:border-emerald-400/50 text-slate-200 text-xs font-mono transition-all';
+          btn.textContent = `${slot.time} • Open`;
+          btn.addEventListener('click', () => {
+            simState.lockedSlot = slot.time;
+            simToast.classList.add('hidden');
+            renderSimulator();
+          });
+        }
+        timeSlotsContainer.appendChild(btn);
+      });
+
+      // Update Live Itemized Quote Receipt
+      const activePkg = data.packages[simState.selectedPkgIndex];
+      const total = activePkg.price + activeSpec.addPrice + travelFee;
+
+      document.getElementById('receiptPkgName').textContent = activePkg.name;
+      document.getElementById('receiptPkgDesc').textContent = activePkg.desc;
+      document.getElementById('receiptPkgPrice').textContent = `$${activePkg.price.toFixed(2)}`;
+
+      document.getElementById('receiptSpecDesc').textContent = activeSpec.note;
+      document.getElementById('receiptSpecPrice').textContent = `+$${activeSpec.addPrice.toFixed(2)}`;
+
+      if (simState.miles <= 5) {
+        document.getElementById('receiptMilesDesc').textContent = `${simState.miles} miles total (Inside 5-mi free zone)`;
+      } else {
+        document.getElementById('receiptMilesDesc').textContent = `${simState.miles} mi total (${simState.miles - 5} billable mi × $3.00/mi)`;
+      }
+      document.getElementById('receiptMilesPrice').textContent = `+$${travelFee.toFixed(2)}`;
+
+      document.getElementById('receiptSlotText').textContent = `${simState.lockedSlot} • Slot Locked`;
+      document.getElementById('receiptTotal').textContent = `$${total.toFixed(2)}`;
+    }
+
+    // Industry Tab Switching
+    document.querySelectorAll('.industry-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        simState.industry = tab.dataset.industry;
+        simState.selectedPkgIndex = 1;
+        simState.selectedSpecIndex = 0;
+        simToast.classList.add('hidden');
+
+        document.querySelectorAll('.industry-tab').forEach(t => {
+          t.className = 'industry-tab px-4 py-2.5 rounded-xl font-semibold text-sm transition-all bg-slate-800/90 text-slate-300 border border-white/10 hover:border-emerald-500/40 flex items-center gap-2';
+        });
+        tab.className = 'industry-tab px-4 py-2.5 rounded-xl font-semibold text-sm transition-all bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20 flex items-center gap-2';
+
+        renderSimulator();
+      });
+    });
+
+    // Distance Slider Event
+    distanceSlider.addEventListener('input', (e) => {
+      simState.miles = parseInt(e.target.value, 10);
+      simToast.classList.add('hidden');
+      renderSimulator();
+    });
+
+    // Simulate 1-Tap Customer Booking Toast
+    document.getElementById('simulateBookBtn').addEventListener('click', () => {
+      const data = INDUSTRY_DATA[simState.industry];
+      const pkg = data.packages[simState.selectedPkgIndex];
+      const spec = data.specs[simState.selectedSpecIndex];
+      const travelFee = calculateTravelFee(simState.miles);
+      const total = pkg.price + spec.addPrice + travelFee;
+
+      document.getElementById('simToastDetails').textContent =
+        `Locked ${simState.lockedSlot} window for "${pkg.name}" (${simState.miles} mi radius) at $${total.toFixed(2)}. Slot blocked from public calendar & synced to Owner Command Portal.`;
+      simToast.classList.remove('hidden');
+    });
+
+    // Pre-select pricing tier when clicking pricing CTA buttons
+    document.querySelectorAll('.plan-select-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const planSelect = document.getElementById('preferredPlan');
+        if (planSelect && btn.dataset.plan) {
+          planSelect.value = btn.dataset.plan;
+        }
+      });
+    });
+
+    // Lead Capture Form Submission State
+    const leadCaptureForm = document.getElementById('leadCaptureForm');
+    const formSuccessState = document.getElementById('formSuccessState');
+
+    leadCaptureForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const bizName = document.getElementById('bizName').value.trim();
+      const bizTrade = document.getElementById('bizTrade').value;
+      const bizCity = document.getElementById('bizCity').value.trim();
+      const bizContact = document.getElementById('bizContact').value.trim();
+
+      document.getElementById('successHeadline').textContent = `Custom Preview Queued for ${bizName}!`;
+      document.getElementById('successSubtext').textContent =
+        `We're loading a ${bizTrade} booking engine configured around ${bizCity} and will send your 60-second walkthrough straight to ${bizContact}.`;
+
+      leadCaptureForm.classList.add('hidden');
+      formSuccessState.classList.remove('hidden');
+    });
+
+    document.getElementById('resetFormBtn').addEventListener('click', () => {
+      leadCaptureForm.reset();
+      formSuccessState.classList.add('hidden');
+      leadCaptureForm.classList.remove('hidden');
+    });
+
+    // Initial Render
+    renderSimulator();
+  </script>
+</body>
+</html>

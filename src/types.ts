@@ -1,0 +1,160 @@
+export type TradeKey = string;
+export type SimulatorIndustry = 'automotive' | 'wellness' | 'home_services' | 'consulting';
+export type TimeBlockDuration = 60 | 120;
+export type PlanId = 'outright_build' | 'growth_plan';
+export type MaintenanceStatus = 'included' | 'active' | 'canceled';
+export type AddonId =
+  | 'priority_turnaround'
+  | 'logo_3d'
+  | 'business_cards'
+  | 'social_launch_kit'
+  | 'google_business_seo'
+  | 'branded_email_domain'
+  | 'flyer_qr_kit';
+export type BookingStatus =
+  | 'pending_quote'
+  | 'quote_sent'
+  | 'confirmed'
+  | 'in_progress'
+  | 'completed'
+  | 'declined';
+export type LeadStatus = 'new' | 'preview_sent' | 'converted' | 'archived';
+export type SubscriptionStatus = 'active' | 'canceled' | 'past_due';
+export type GatewayMode = 'stripe' | 'sandbox';
+export type AppView = 'marketing' | 'dashboard' | 'owner';
+export type MarketingPage = 'home' | 'pricing' | 'simulator' | 'features' | 'case-study';
+export type DashboardTab = 'overview' | 'bookings' | 'engine' | 'billing';
+export type OwnerPortalTab = 'overview' | 'clients' | 'leads' | 'revenue';
+export type ClientBuildStatus = 'onboarding' | 'building' | 'live' | 'paused';
+
+export interface AgencyClient {
+  id: string;
+  businessName: string;
+  trade: string;
+  city: string;
+  domain: string;
+  planId: PlanId;
+  planName: string;
+  monthlyMrr: number;
+  setupPaid: number;
+  maintenanceActive?: boolean;
+  maintenanceMonthlyAmount?: number;
+  priorityTurnaround?: boolean;
+  selectedAddons?: AddonId[];
+  status: ClientBuildStatus;
+  contact: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface GatewayTransaction {
+  id: string;
+  businessName: string;
+  billingEmail: string;
+  planId: PlanId;
+  planName: string;
+  amount: number;
+  monthlyAmount: number;
+  maintenanceActive?: boolean;
+  maintenanceMonthlyAmount?: number;
+  priorityTurnaround?: boolean;
+  selectedAddons?: AddonId[];
+  cardBrand: string;
+  cardLast4: string;
+  gatewayMode: GatewayMode;
+  sessionRef: string;
+  createdAt: string;
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  businessName?: string;
+  role: 'client' | 'admin';
+  photoURL?: string;
+  isDemo?: boolean;
+}
+
+export interface BookingEngineConfig {
+  ownerId: string;
+  businessName: string;
+  trade: TradeKey;
+  baseCity: string;
+  freeMiles: number;
+  ratePerMile: number;
+  maxMiles: number;
+  basicName: string;
+  basicPrice: number;
+  fullName: string;
+  fullPrice: number;
+  updatedAt?: string;
+}
+
+export interface JobBooking {
+  id: string;
+  ownerId: string;
+  customerName: string;
+  customerPhone: string;
+  vehicleOrJob: string;
+  packageName: string;
+  basePrice: number;
+  specAddOn: number;
+  miles: number;
+  travelFee: number;
+  totalAmount: number;
+  timeSlot: string;
+  scheduledDate: string;
+  status: BookingStatus;
+  quoteAdjustmentNote?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PreviewLead {
+  id: string;
+  ownerId: string;
+  businessName: string;
+  trade: string;
+  baseCity: string;
+  contact: string;
+  preferredPlan: string;
+  status: LeadStatus;
+  ownerNotes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SubscriptionRecord {
+  ownerId: string;
+  planId: PlanId;
+  planName: string;
+  status: SubscriptionStatus;
+  setupFee: number;
+  monthlyAmount: number;
+  maintenanceStatus?: MaintenanceStatus;
+  maintenanceMonthlyAmount?: number;
+  maintenancePostContractRate?: number;
+  maintenanceFirstMonthFree?: boolean;
+  billingEmail: string;
+  cardBrand: string;
+  cardLast4: string;
+  gatewayMode: GatewayMode;
+  sessionRef: string;
+  nextBillingDate: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  ownerId: string;
+  planId: PlanId;
+  planName: string;
+  amount: number;
+  description: string;
+  status: 'paid' | 'refunded';
+  cardLast4: string;
+  gatewayMode: GatewayMode;
+  createdAt: string;
+}
