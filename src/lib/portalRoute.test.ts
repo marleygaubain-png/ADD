@@ -30,8 +30,9 @@ test('parseMarketingPageFromHash maps each tab hash to its dedicated page', () =
   assert.equal(parseMarketingPageFromHash('#home'), 'home');
   assert.equal(parseMarketingPageFromHash('#top'), 'home');
   assert.equal(parseMarketingPageFromHash('#pricing'), 'pricing');
+  assert.equal(parseMarketingPageFromHash('#pricing?ref=ADD-APEX-01'), 'pricing');
   assert.equal(parseMarketingPageFromHash('#addons'), 'pricing');
-  assert.equal(parseMarketingPageFromHash('#mockup-form'), 'pricing');
+  assert.equal(parseMarketingPageFromHash('#mockup-form?ref=ADD-APEX-01'), 'pricing');
   assert.equal(parseMarketingPageFromHash('#simulator'), 'simulator');
   assert.equal(parseMarketingPageFromHash('#features'), 'features');
   assert.equal(parseMarketingPageFromHash('#case-study'), 'case-study');

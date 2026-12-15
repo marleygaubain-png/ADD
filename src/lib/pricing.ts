@@ -11,8 +11,20 @@ import type {
 export const STANDARD_TURNAROUND_WEEKS = 2;
 export const PRIORITY_TURNAROUND_FEE = 150;
 export const FOUNDING_CLIENT_LIMIT = 10;
+export const LAUNCH_PROMO_CODE = 'LAUNCH10';
+export const LAUNCH_DISCOUNT_PERCENT = 25;
 export const MAINTENANCE_MONTHLY_RATE = 100;
+export const FULL_MAINTENANCE_MONTHLY_RATE = 133;
 export const POST_CONTRACT_MAINTENANCE_RATE = 50;
+
+export function computeFullPriceFromSale(
+  salePrice: number,
+  discountPercent = LAUNCH_DISCOUNT_PERCENT
+): number {
+  const safeSale = Math.max(0, Number.isFinite(salePrice) ? salePrice : 0);
+  const factor = Math.max(0.05, 1 - discountPercent / 100);
+  return Math.round(safeSale / factor);
+}
 
 export interface PackageAddon {
   id: AddonId;
@@ -20,6 +32,7 @@ export interface PackageAddon {
   shortName: string;
   category: string;
   price: number;
+  fullPrice: number;
   description: string;
   deliverable: string;
 }
@@ -31,6 +44,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: '3D Logo Kit',
     category: 'Brand Identity',
     price: 195,
+    fullPrice: computeFullPriceFromSale(195),
     description:
       'Custom 3D rendered emblem plus flat vector files (SVG/PNG), brand color palette, and social avatar exports.',
     deliverable: '3D + Vector Brand Files',
@@ -41,6 +55,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: 'Business Cards',
     category: 'Print & Collateral',
     price: 75,
+    fullPrice: computeFullPriceFromSale(75),
     description:
       'Double-sided custom business card layout with a scannable QR code linked straight to your booking page.',
     deliverable: 'Front/Back Print PDF + QR',
@@ -51,6 +66,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: 'Social Launch Kit',
     category: 'Marketing & Social',
     price: 125,
+    fullPrice: computeFullPriceFromSale(125),
     description:
       'Matching Instagram, Facebook & TikTok cover banners, highlight icons, and 6 ready-to-post launch graphics.',
     deliverable: 'Banners + 6 Launch Posts',
@@ -61,6 +77,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: 'Google & Local SEO',
     category: 'Local Discovery',
     price: 150,
+    fullPrice: computeFullPriceFromSale(150),
     description:
       'Google Maps listing setup, service categories, direct 5-star QR review link, and local search optimization.',
     deliverable: 'Maps Listing + Review Link',
@@ -71,6 +88,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: 'Email & Domain Setup',
     category: 'Operations & Trust',
     price: 95,
+    fullPrice: computeFullPriceFromSale(95),
     description:
       'Custom domain DNS wiring plus professional business email (hello@yourbusiness.com) with HTML signature.',
     deliverable: 'DNS + Branded Inbox',
@@ -81,6 +99,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: 'Flyer & QR Kit',
     category: 'Print & Collateral',
     price: 85,
+    fullPrice: computeFullPriceFromSale(85),
     description:
       'Print-ready promo flyer and counter card / door-hanger template featuring your pricing and booking QR code.',
     deliverable: 'Flyer + Counter/Door Card',
@@ -91,6 +110,7 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
     shortName: 'Priority (< 2 Wks)',
     category: 'Launch Speed',
     price: PRIORITY_TURNAROUND_FEE,
+    fullPrice: computeFullPriceFromSale(PRIORITY_TURNAROUND_FEE),
     description:
       'Jump ahead of our standard 2-week build queue with dedicated front-of-line engineering for faster launch.',
     deliverable: 'Expedited < 2-Week Queue',
@@ -159,8 +179,11 @@ export interface PlanDefinition {
   tagline: string;
   setupLabel: string;
   dueTodayAmount: number;
+  fullDueTodayAmount: number;
   fullBuildTotal?: number;
+  regularBuildTotal?: number;
   monthlyAmount: number;
+  fullMonthlyAmount: number;
   billingCadence: string;
   turnaroundNote: string;
   termNote: string;
@@ -173,42 +196,47 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
   outright_build: {
     id: 'outright_build',
     name: 'The Outright Build',
-    audience: 'First 10 Clients Founding Rate · 100% Ownership',
+    audience: '25% OFF Launch Sale · Code LAUNCH10 · First 10 Clients',
     tagline:
       'Own your custom booking and quoting platform outright with Month 1 FREE bug fixes and optional cancel-anytime maintenance.',
     setupLabel:
-      '50% build deposit today ($600), 50% at launch · 1st month FREE bug fixes · Optional $100/mo maintenance',
+      '50% build deposit today ($600 vs $800 full), 50% at launch · 1st month FREE bug fixes · Optional $100/mo maintenance',
     dueTodayAmount: 600,
+    fullDueTodayAmount: 800,
     fullBuildTotal: 1200,
+    regularBuildTotal: 1600,
     monthlyAmount: 0,
-    billingCadence: '$1,200 one-time · 1st Mo Free → Opt. $100/mo',
+    fullMonthlyAmount: 0,
+    billingCadence: '$1,200 one-time (Reg. $1,600) · 1st Mo Free → Opt. $100/mo',
     turnaroundNote: '2-week standard turnaround (Priority Express +$150)',
-    termNote: '1st month bug fixes FREE · Optional $100/mo maintenance (cancel anytime)',
-    badgeText: 'First 10 Clients Only',
+    termNote: '25% OFF with code LAUNCH10 · 1st month bug fixes FREE · Optional $100/mo maintenance',
+    badgeText: 'ON SALE · 25% OFF · First 10 Clients',
     features: [
       'Custom quoting, smart scope add-ons & flexible 1-hr / 2-hr slot locking',
       'Private client account with your own booking queue, calendar & live engine editor',
       'Tailored intake logic for your exact business type (in-shop, remote, or on-site)',
       'First month FREE after launch for bug fixes, tuning & launch adjustments',
-      'Optional $100/mo Website Maintenance subscription — cancel anytime with zero lock-in',
+      'Optional $100/mo Website Maintenance subscription (Reg. $133/mo) — cancel anytime',
       '100% codebase & domain ownership upon launch payment',
     ],
-    ctaLabel: 'Start Outright Build ($600 Deposit)',
+    ctaLabel: 'Start Outright Build ($600 Deposit · 25% OFF)',
   },
   growth_plan: {
     id: 'growth_plan',
     name: 'Zero-Down Growth Plan',
-    audience: 'First 10 Clients Founding Rate · 12-Month Contract',
+    audience: '25% OFF Launch Sale · Code LAUNCH10 · 12-Month Contract',
     tagline:
-      'Launch for $150 upfront with website maintenance included all 12 months—then drop to just $50/mo maintenance until canceled.',
+      'Launch for $150 upfront (Reg. $200) and $149/mo (Reg. $199/mo) with website maintenance included all 12 months—then just $50/mo until canceled.',
     setupLabel:
-      '$150 one-time setup fee today + $149/mo (12 mos, maintenance included) → $50/mo after',
+      '$150 one-time setup fee today (Reg. $200) + $149/mo (Reg. $199/mo · 12 mos, maintenance included) → $50/mo after',
     dueTodayAmount: 150,
+    fullDueTodayAmount: 200,
     monthlyAmount: 149,
-    billingCadence: '$150 setup + $149/mo (12 mos) → $50/mo',
+    fullMonthlyAmount: 199,
+    billingCadence: '$150 setup + $149/mo · 12-Month Contract (Reg. $199/mo) → $50/mo',
     turnaroundNote: '2-week standard turnaround (Priority Express +$150)',
-    termNote: '12-month contract (maintenance included) · Then $50/mo until canceled',
-    badgeText: 'Most Popular · First 10 Clients',
+    termNote: '25% OFF with code LAUNCH10 · 12-month contract (maintenance included) → $50/mo after',
+    badgeText: 'ON SALE · 25% OFF · Most Popular',
     features: [
       'Complete custom booking website with flexible time slots & 1-hr / 2-hr blocks',
       'Private client account with your own job queue, calendar & 2-way quote approvals',
@@ -217,7 +245,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       '2-week standard build turnaround (upgrade to Priority Express for +$150)',
       'Flexible option to buy out your codebase outright anytime',
     ],
-    ctaLabel: 'Subscribe & Launch ($150 Setup)',
+    ctaLabel: 'Subscribe & Launch ($150 Setup · 25% OFF)',
   },
 };
 
@@ -227,29 +255,48 @@ export function calculateCheckoutTotals(params: {
   priorityTurnaround?: boolean;
   addonIds?: AddonId[];
   includeMaintenance?: boolean;
+  applyLaunchCode?: boolean;
 }) {
   const plan = PLANS[params.planId];
-  const baseDueToday = plan.dueTodayAmount;
+  const launchApplied = params.applyLaunchCode !== false;
+  const fullBaseDueToday = plan.fullDueTodayAmount;
+  const baseDueToday = launchApplied ? plan.dueTodayAmount : fullBaseDueToday;
+
   const rawDiscount = Math.max(
     0,
     Number.isFinite(params.promoDiscount) ? Number(params.promoDiscount) : 0
   );
   const discount = Math.min(rawDiscount, baseDueToday);
+
   const selectedAddonIds = normalizeAddonIds(params.addonIds, params.priorityTurnaround);
   const selectedAddons = selectedAddonIds.map((id) => PACKAGE_ADDONS_MAP[id]);
   const hasPriority = selectedAddonIds.includes('priority_turnaround');
-  const priorityFee = hasPriority ? PRIORITY_TURNAROUND_FEE : 0;
-  const addonsTotal = selectedAddons.reduce((sum, addon) => sum + addon.price, 0);
+  const priorityFee = hasPriority
+    ? launchApplied
+      ? PRIORITY_TURNAROUND_FEE
+      : computeFullPriceFromSale(PRIORITY_TURNAROUND_FEE)
+    : 0;
+
+  const fullAddonsTotal = selectedAddons.reduce((sum, addon) => sum + addon.fullPrice, 0);
+  const addonsTotal = launchApplied
+    ? selectedAddons.reduce((sum, addon) => sum + addon.price, 0)
+    : fullAddonsTotal;
+
+  const fullDueToday = fullBaseDueToday + fullAddonsTotal;
+  const launchSavingsDueToday = launchApplied ? Math.max(0, fullDueToday - (baseDueToday + addonsTotal)) : 0;
   const dueToday = Math.max(0, baseDueToday - discount) + addonsTotal;
 
   const includeMaintenance = params.includeMaintenance ?? true;
   const isOutright = params.planId === 'outright_build';
 
-  // Upfront build: 1st month FREE for bug fixes -> optional $100/mo maintenance (cancel anytime)
+  // Upfront build: 1st month FREE for bug fixes -> optional $100/mo maintenance (Reg. $133/mo)
   // 12-Month contract: maintenance INCLUDED during months 1-12 -> continues at $50/mo after contract until canceled
   const maintenanceFirstMonthFree = isOutright;
-  const maintenancePostContractRate = isOutright
+  const activeMaintenanceRate = launchApplied
     ? MAINTENANCE_MONTHLY_RATE
+    : FULL_MAINTENANCE_MONTHLY_RATE;
+  const maintenancePostContractRate = isOutright
+    ? activeMaintenanceRate
     : POST_CONTRACT_MAINTENANCE_RATE;
   const maintenanceMonthlyAmount = includeMaintenance ? maintenancePostContractRate : 0;
   const maintenanceStatus: MaintenanceStatus = !includeMaintenance
@@ -257,27 +304,44 @@ export function calculateCheckoutTotals(params: {
     : isOutright
     ? 'active'
     : 'included';
+
+  const fullMonthlyAmount = isOutright
+    ? includeMaintenance
+      ? FULL_MAINTENANCE_MONTHLY_RATE
+      : 0
+    : plan.fullMonthlyAmount;
   const monthlyAmount = isOutright
     ? maintenanceMonthlyAmount
-    : plan.monthlyAmount;
+    : launchApplied
+    ? plan.monthlyAmount
+    : plan.fullMonthlyAmount;
+  const launchMonthlySavings = launchApplied ? Math.max(0, fullMonthlyAmount - monthlyAmount) : 0;
+
   const maintenanceSummary = isOutright
     ? includeMaintenance
-      ? `Month 1 FREE (bug fixes), then $${MAINTENANCE_MONTHLY_RATE}/mo (cancel anytime)`
+      ? `Month 1 FREE (bug fixes), then $${activeMaintenanceRate}/mo (cancel anytime)`
       : 'Month 1 FREE bug fixes only ($0/mo after)'
     : includeMaintenance
     ? `Included in 12-mo contract → $${POST_CONTRACT_MAINTENANCE_RATE}/mo after (cancel anytime)`
     : 'Included in 12-mo contract (post-contract renewal off)';
 
   return {
+    launchApplied,
+    fullBaseDueToday,
     baseDueToday,
     discount,
     priorityFee,
+    fullAddonsTotal,
     addonsTotal,
+    fullDueToday,
+    launchSavingsDueToday,
     selectedAddonIds,
     selectedAddons,
     hasPriority,
     dueToday,
+    fullMonthlyAmount,
     monthlyAmount,
+    launchMonthlySavings,
     includeMaintenance,
     maintenanceStatus,
     maintenanceMonthlyAmount,

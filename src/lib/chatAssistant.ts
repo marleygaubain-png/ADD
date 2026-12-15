@@ -66,6 +66,62 @@ export function sanitizeSuggestedPages(raw: unknown): MarketingPage[] {
   return result;
 }
 
+export interface ChatHistoryTurn {
+  role: 'user' | 'model';
+  text: string;
+}
+
+/**
+ * Normalizes multi-turn chat history into strictly alternating user/model turns
+ * starting with 'user' and ending with the latest user message.
+ */
+export function normalizeChatHistory(
+  rawHistory: unknown,
+  currentMessage: string
+): ChatHistoryTurn[] {
+  const entries = Array.isArray(rawHistory) ? rawHistory.slice(-10) : [];
+  const normalized: ChatHistoryTurn[] = [];
+
+  for (const entry of entries) {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      ((entry as { role?: unknown }).role !== 'user' &&
+        (entry as { role?: unknown }).role !== 'model')
+    ) {
+      continue;
+    }
+    const role = (entry as { role: 'user' | 'model' }).role;
+    const text =
+      typeof (entry as { text?: unknown }).text === 'string'
+        ? (entry as { text: string }).text.trim().slice(0, 800)
+        : '';
+    if (!text) continue;
+
+    // Gemini multi-turn history should start with a user turn
+    if (normalized.length === 0 && role !== 'user') continue;
+
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === role) {
+      prev.text = `${prev.text}\n${text}`.slice(0, 1200);
+    } else {
+      normalized.push({ role, text });
+    }
+  }
+
+  const trimmedCurrent = currentMessage.trim().slice(0, 800);
+  if (trimmedCurrent) {
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === 'user') {
+      prev.text = `${prev.text}\n${trimmedCurrent}`.slice(0, 1200);
+    } else {
+      normalized.push({ role: 'user', text: trimmedCurrent });
+    }
+  }
+
+  return normalized;
+}
+
 export function validateReviewInput(input: {
   authorName: string;
   businessName: string;

@@ -30,9 +30,15 @@ export type MarketingPage =
   | 'case-study'
   | 'testimonials'
   | 'contact';
-export type DashboardTab = 'overview' | 'bookings' | 'engine' | 'billing';
-export type OwnerPortalTab = 'overview' | 'clients' | 'leads' | 'revenue';
+export type DashboardTab = 'overview' | 'bookings' | 'engine' | 'billing' | 'rewards';
+export type OwnerPortalTab = 'overview' | 'clients' | 'leads' | 'referrals' | 'revenue';
 export type ClientBuildStatus = 'onboarding' | 'building' | 'live' | 'paused';
+export type ReferralStage = 'quote_submitted' | 'signed_up' | 'build_accepted';
+export type MaintenanceCouponStatus = 'available' | 'redeemed';
+export type MaintenanceRedemptionMode =
+  | 'none'
+  | 'subscription_month_credit'
+  | 'standalone_one_time_pass';
 
 export interface AgencyClient {
   id: string;
@@ -51,6 +57,8 @@ export interface AgencyClient {
   status: ClientBuildStatus;
   contact: string;
   notes: string;
+  referredByCode?: string;
+  buildAccepted?: boolean;
   createdAt: string;
 }
 
@@ -78,6 +86,7 @@ export interface UserProfile {
   email: string;
   displayName: string;
   businessName?: string;
+  referralCode?: string;
   role: 'client' | 'admin';
   photoURL?: string;
   isDemo?: boolean;
@@ -126,6 +135,7 @@ export interface PreviewLead {
   baseCity: string;
   contact: string;
   preferredPlan: string;
+  referralCode?: string;
   status: LeadStatus;
   ownerNotes?: string;
   createdAt?: string;
@@ -164,6 +174,38 @@ export interface InvoiceRecord {
   cardLast4: string;
   gatewayMode: GatewayMode;
   createdAt: string;
+}
+
+export interface ReferralRecord {
+  id: string;
+  referrerUid: string;
+  referralCode: string;
+  referredBusinessName: string;
+  referredContact?: string;
+  leadId?: string;
+  clientId?: string;
+  status: ReferralStage;
+  signedUp: boolean;
+  buildAccepted: boolean;
+  couponIssued: boolean;
+  couponId?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface MaintenanceCoupon {
+  id: string;
+  ownerId: string;
+  code: string;
+  referralCode: string;
+  referredBusinessName: string;
+  status: MaintenanceCouponStatus;
+  redemptionMode: MaintenanceRedemptionMode;
+  requestNote?: string;
+  validUntil?: string;
+  redeemedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type ReviewSource = 'google' | 'website';

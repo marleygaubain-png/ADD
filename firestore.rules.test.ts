@@ -57,4 +57,8 @@ test('Firestore rules block Dirty Dozen attack classes', () => {
   // 10. Reviews enforce published list gating and prevent non-admin self-verification
   assert.match(rules, /match \/reviews\/\{reviewId\}[\s\S]*?allow list:\s*if resource\.data\.published == true \|\| isAdmin\(\);/);
   assert.ok(rules.includes("incoming().source == 'website' && incoming().verified == false"));
+  // 11. Reward coupons restrict creation to admin and enforce one-time redemption locking
+  assert.match(rules, /match \/coupons\/\{couponId\}[\s\S]*?allow create:\s*if isAdmin\(\)/);
+  assert.match(rules, /match \/coupons\/\{couponId\}[\s\S]*?existing\(\)\.status == 'available'/);
+  assert.match(rules, /match \/coupons\/\{couponId\}[\s\S]*?incoming\(\)\.status == 'redeemed'/);
 });

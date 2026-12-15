@@ -33,6 +33,7 @@ export function ChatAssistant({ activePage, onNavigatePage }: ChatAssistantProps
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -58,24 +59,27 @@ export function ChatAssistant({ activePage, onNavigatePage }: ChatAssistantProps
     }
   }, [open]);
 
-  const sendMessage = async (rawText: string) => {
+  const sendMessage = async (rawText: string, isRetry = false) => {
     const trimmed = rawText.trim();
     if (!trimmed || loading) return;
 
     setError(null);
-    const userMsg: ChatMessage = {
-      id: `user_${Date.now()}`,
-      role: 'user',
-      text: trimmed,
-    };
+    setLastFailedPrompt(null);
 
     const historyForApi = messages
       .filter((m) => m.id !== 'welcome')
       .slice(-8)
       .map((m) => ({ role: m.role, text: m.text }));
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInput('');
+    if (!isRetry) {
+      const userMsg: ChatMessage = {
+        id: `user_${Date.now()}`,
+        role: 'user',
+        text: trimmed,
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setInput('');
+    }
     setLoading(true);
 
     try {
@@ -92,7 +96,7 @@ export function ChatAssistant({ activePage, onNavigatePage }: ChatAssistantProps
         throw new Error(
           typeof data.error === 'string'
             ? data.error
-            : 'Unable to reach the assistant right now.'
+            : `The assistant request timed out or failed (HTTP ${res.status}). Please try again.`
         );
       }
 
@@ -109,6 +113,7 @@ export function ChatAssistant({ activePage, onNavigatePage }: ChatAssistantProps
         },
       ]);
     } catch (err) {
+      setLastFailedPrompt(trimmed);
       setError(
         err instanceof Error
           ? err.message
@@ -226,9 +231,18 @@ export function ChatAssistant({ activePage, onNavigatePage }: ChatAssistantProps
             {error && (
               <div
                 role="alert"
-                className="rounded-xl bg-red-950/70 border border-red-500/40 px-3 py-2 text-xs text-red-200"
+                className="rounded-xl bg-red-950/70 border border-red-500/40 px-3 py-2.5 text-xs text-red-200 flex items-center justify-between gap-3"
               >
-                {error}
+                <span>{error}</span>
+                {lastFailedPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => sendMessage(lastFailedPrompt, true)}
+                    className="px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-white font-semibold shrink-0 transition-colors"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             )}
           </div>

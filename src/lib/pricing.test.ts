@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   DAY_ONE_STARTER_ADDONS,
   FOUNDING_CLIENT_LIMIT,
+  FULL_MAINTENANCE_MONTHLY_RATE,
+  LAUNCH_DISCOUNT_PERCENT,
+  LAUNCH_PROMO_CODE,
   MAINTENANCE_MONTHLY_RATE,
   PACKAGE_ADDONS,
   POST_CONTRACT_MAINTENANCE_RATE,
@@ -10,6 +13,7 @@ import {
   calculateCheckoutTotals,
   calculateTravelFee,
   calculateQuoteBreakdown,
+  computeFullPriceFromSale,
   formatAddonSummary,
   getTimeSlotsForBlockDuration,
   normalizeAddonIds,
@@ -102,6 +106,74 @@ test('calculateCheckoutTotals supports Founding 10 rates, optional $100/mo maint
   assert.equal(priorityGrowthPromo.discount, 50);
   assert.equal(priorityGrowthPromo.addonsTotal, 420);
   assert.equal(priorityGrowthPromo.dueToday, 520);
+});
+
+test('LAUNCH10 promo code represents 25% OFF full regular prices and toggling applyLaunchCode switches between sale and full pricing', () => {
+  assert.equal(LAUNCH_PROMO_CODE, 'LAUNCH10');
+  assert.equal(LAUNCH_DISCOUNT_PERCENT, 25);
+  assert.equal(FULL_MAINTENANCE_MONTHLY_RATE, 133);
+
+  // Regular full prices derived from 25% off sale prices
+  assert.equal(computeFullPriceFromSale(1200), 1600);
+  assert.equal(computeFullPriceFromSale(600), 800);
+  assert.equal(computeFullPriceFromSale(150), 200);
+  assert.equal(computeFullPriceFromSale(149), 199);
+  assert.equal(computeFullPriceFromSale(100), 133);
+  assert.equal(computeFullPriceFromSale(195), 260);
+  assert.equal(computeFullPriceFromSale(75), 100);
+
+  // Growth plan with LAUNCH10 applied (default) vs removed (full price)
+  const growthSale = calculateCheckoutTotals({
+    planId: 'growth_plan',
+    addonIds: ['logo_3d'],
+    applyLaunchCode: true,
+  });
+  assert.equal(growthSale.launchApplied, true);
+  assert.equal(growthSale.baseDueToday, 150);
+  assert.equal(growthSale.fullBaseDueToday, 200);
+  assert.equal(growthSale.addonsTotal, 195);
+  assert.equal(growthSale.fullAddonsTotal, 260);
+  assert.equal(growthSale.dueToday, 345);
+  assert.equal(growthSale.fullDueToday, 460);
+  assert.equal(growthSale.launchSavingsDueToday, 115);
+  assert.equal(growthSale.monthlyAmount, 149);
+  assert.equal(growthSale.fullMonthlyAmount, 199);
+  assert.equal(growthSale.launchMonthlySavings, 50);
+
+  const growthFull = calculateCheckoutTotals({
+    planId: 'growth_plan',
+    addonIds: ['logo_3d'],
+    applyLaunchCode: false,
+  });
+  assert.equal(growthFull.launchApplied, false);
+  assert.equal(growthFull.baseDueToday, 200);
+  assert.equal(growthFull.addonsTotal, 260);
+  assert.equal(growthFull.dueToday, 460);
+  assert.equal(growthFull.launchSavingsDueToday, 0);
+  assert.equal(growthFull.monthlyAmount, 199);
+  assert.equal(growthFull.launchMonthlySavings, 0);
+
+  // Outright build with maintenance: LAUNCH10 vs full price
+  const outrightSale = calculateCheckoutTotals({
+    planId: 'outright_build',
+    includeMaintenance: true,
+    applyLaunchCode: true,
+  });
+  assert.equal(outrightSale.dueToday, 600);
+  assert.equal(outrightSale.fullDueToday, 800);
+  assert.equal(outrightSale.launchSavingsDueToday, 200);
+  assert.equal(outrightSale.monthlyAmount, 100);
+  assert.equal(outrightSale.fullMonthlyAmount, 133);
+
+  const outrightFull = calculateCheckoutTotals({
+    planId: 'outright_build',
+    includeMaintenance: true,
+    applyLaunchCode: false,
+  });
+  assert.equal(outrightFull.dueToday, 800);
+  assert.equal(outrightFull.monthlyAmount, 133);
+  assert.equal(outrightFull.maintenanceMonthlyAmount, 133);
+  assert.equal(outrightFull.launchSavingsDueToday, 0);
 });
 
 test('normalizeAddonIds deduplicates, rejects unknown IDs, and formats compact summaries', () => {

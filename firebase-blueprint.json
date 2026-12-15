@@ -9,6 +9,7 @@
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "displayName": { "type": "string", "maxLength": 120 },
         "businessName": { "type": "string", "maxLength": 120 },
+        "referralCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
         "role": { "type": "string", "enum": ["client", "admin"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -102,6 +103,7 @@
         "baseCity": { "type": "string", "maxLength": 100 },
         "contact": { "type": "string", "maxLength": 100 },
         "preferredPlan": { "type": "string", "maxLength": 120 },
+        "referralCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]*$" },
         "status": { "type": "string", "enum": ["new", "preview_sent", "converted", "archived"] },
         "ownerNotes": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -187,6 +189,37 @@
         "createdAt"
       ]
     },
+    "RewardCoupon": {
+      "title": "RewardCoupon",
+      "description": "Referral-earned 1-month free website maintenance coupon redeemable anytime by the owning client, whether subscribed or as a one-time pass.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "referralCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "referredBusinessName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["available", "redeemed"] },
+        "redemptionMode": {
+          "type": "string",
+          "enum": ["none", "subscription_month_credit", "standalone_one_time_pass"]
+        },
+        "requestNote": { "type": "string", "maxLength": 300 },
+        "validUntil": { "type": "string", "maxLength": 30 },
+        "redeemedAt": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "code",
+        "referralCode",
+        "referredBusinessName",
+        "status",
+        "redemptionMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "TestimonialReview": {
       "title": "TestimonialReview",
       "description": "Public non-PII client review displayed on the Testimonials page (Google Reviews and Website Reviews).",
@@ -241,6 +274,10 @@
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/InvoiceRecord" },
       "description": "Immutable billing receipts scoped by ownerId."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/RewardCoupon" },
+      "description": "Referral-earned 1-month free maintenance coupons issued by admin and redeemable once by the owning client."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/TestimonialReview" },

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  normalizeChatHistory,
   sanitizeSuggestedPages,
   validateContactInput,
   validateReviewInput,
@@ -13,6 +14,30 @@ test('sanitizeSuggestedPages filters invalid routes, deduplicates, and caps at 3
   );
   assert.deepEqual(sanitizeSuggestedPages(null), []);
   assert.deepEqual(sanitizeSuggestedPages(['simulator', 'case-study']), ['simulator', 'case-study']);
+});
+
+test('normalizeChatHistory strips leading model turns and merges consecutive same-role turns', () => {
+  const turns = normalizeChatHistory(
+    [
+      { role: 'model', text: 'Welcome!' },
+      { role: 'user', text: 'Where can I see reviews?' },
+    ],
+    'pricing'
+  );
+  assert.deepEqual(turns, [{ role: 'user', text: 'Where can I see reviews?\npricing' }]);
+
+  const alternating = normalizeChatHistory(
+    [
+      { role: 'user', text: 'Hi' },
+      { role: 'model', text: 'Hello!' },
+    ],
+    'Tell me about maintenance'
+  );
+  assert.deepEqual(alternating, [
+    { role: 'user', text: 'Hi' },
+    { role: 'model', text: 'Hello!' },
+    { role: 'user', text: 'Tell me about maintenance' },
+  ]);
 });
 
 test('validateReviewInput accepts valid website reviews and rejects bad ratings or short text', () => {

@@ -2,6 +2,8 @@ import type {
   BookingEngineConfig,
   InvoiceRecord,
   JobBooking,
+  MaintenanceCoupon,
+  ReferralRecord,
   SubscriptionRecord,
   UserProfile,
 } from '../types';
@@ -11,6 +13,7 @@ export const DEMO_USER: UserProfile = {
   email: 'alex@apexautocare.example',
   displayName: 'Alex Mercer',
   businessName: 'Apex Auto Care (Demo)',
+  referralCode: 'ADD-APEX-01',
   role: 'client',
   isDemo: true,
 };
@@ -160,11 +163,64 @@ export function createSeedInvoices(ownerId: string): InvoiceRecord[] {
       planId: 'growth_plan',
       planName: 'Zero-Down Growth Plan',
       amount: 149,
-      description: 'Monthly 12-Mo Contract (Maintenance Included → $50/mo After)',
+      description: 'Monthly 12-Month Contract (Maintenance Included → $50/mo After)',
       status: 'paid',
       cardLast4: '4242',
       gatewayMode: 'sandbox',
       createdAt: 'Dec 15, 2026',
+    },
+  ];
+}
+
+export function createSeedReferrals(
+  referrerUid: string,
+  referralCode = 'ADD-APEX-01'
+): ReferralRecord[] {
+  return [
+    {
+      id: 'ref_seed_1',
+      referrerUid,
+      referralCode,
+      referredBusinessName: 'Wasatch Mobile Detailing',
+      referredContact: '(801) 555-0184',
+      status: 'build_accepted',
+      signedUp: true,
+      buildAccepted: true,
+      couponIssued: true,
+      couponId: 'cpn_seed_1',
+      createdAt: 'Dec 4, 2026',
+      updatedAt: 'Dec 11, 2026',
+    },
+    {
+      id: 'ref_seed_2',
+      referrerUid,
+      referralCode,
+      referredBusinessName: 'Summit Window & Gutter Co.',
+      referredContact: '(385) 555-0197',
+      status: 'signed_up',
+      signedUp: true,
+      buildAccepted: false,
+      couponIssued: false,
+      createdAt: 'Dec 13, 2026',
+      updatedAt: 'Dec 14, 2026',
+    },
+  ];
+}
+
+export function createSeedCoupons(
+  ownerId: string,
+  referralCode = 'ADD-APEX-01'
+): MaintenanceCoupon[] {
+  return [
+    {
+      id: 'cpn_seed_1',
+      ownerId,
+      code: 'FREE-MAINT-1042',
+      referralCode,
+      referredBusinessName: 'Wasatch Mobile Detailing',
+      status: 'available',
+      redemptionMode: 'none',
+      createdAt: 'Dec 11, 2026',
     },
   ];
 }

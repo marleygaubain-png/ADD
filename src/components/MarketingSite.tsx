@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -9,6 +9,7 @@ import {
   Clock,
   CreditCard,
   FileText,
+  Gift,
   Globe,
   LayoutDashboard,
   Lock,
@@ -32,6 +33,9 @@ import {
   BUSINESS_TYPE_OPTIONS,
   DAY_ONE_STARTER_ADDONS,
   FOUNDING_CLIENT_LIMIT,
+  FULL_MAINTENANCE_MONTHLY_RATE,
+  LAUNCH_DISCOUNT_PERCENT,
+  LAUNCH_PROMO_CODE,
   MAINTENANCE_MONTHLY_RATE,
   PACKAGE_ADDONS,
   PLANS,
@@ -41,6 +45,7 @@ import {
   formatCurrency,
   validateLeadInput,
 } from '../lib/pricing';
+import { isValidReferralCodeFormat, normalizeReferralCode } from '../lib/rewards';
 import type {
   AddonId,
   BookingEngineConfig,
@@ -82,6 +87,7 @@ interface MarketingSiteProps {
     baseCity: string;
     contact: string;
     preferredPlan: string;
+    referralCode?: string;
   }) => Promise<void>;
   onSimulateBookingToWorkspace?: (payload: {
     packageName: string;
@@ -111,11 +117,13 @@ export function MarketingSite({
   const [heroPlanTab, setHeroPlanTab] = useState<PlanId>('growth_plan');
   const [selectedPricingAddons, setSelectedPricingAddons] = useState<AddonId[]>([]);
   const [includeMaintenance, setIncludeMaintenance] = useState<boolean>(true);
+  const [copiedLaunchCode, setCopiedLaunchCode] = useState(false);
   const [bizName, setBizName] = useState('');
   const [bizTrade, setBizTrade] = useState(BUSINESS_TYPE_OPTIONS[0]);
   const [customBizTrade, setCustomBizTrade] = useState('');
   const [bizCity, setBizCity] = useState('');
   const [bizContact, setBizContact] = useState('');
+  const [referralCodeInput, setReferralCodeInput] = useState('');
   const [leadAddons, setLeadAddons] = useState<AddonId[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -124,8 +132,22 @@ export function MarketingSite({
     bizTrade: string;
     bizCity: string;
     bizContact: string;
+    referralCode?: string;
     leadAddons: AddonId[];
   } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const searchRef = new URLSearchParams(window.location.search).get('ref');
+    const hashQuery = window.location.hash.includes('?')
+      ? window.location.hash.split('?')[1]
+      : '';
+    const hashRef = hashQuery ? new URLSearchParams(hashQuery).get('ref') : null;
+    const rawRef = searchRef || hashRef;
+    if (rawRef && !referralCodeInput) {
+      setReferralCodeInput(normalizeReferralCode(rawRef));
+    }
+  }, [activePage]);
 
   const togglePricingAddon = (id: AddonId) => {
     setSelectedPricingAddons((prev) =>
@@ -185,6 +207,14 @@ export function MarketingSite({
       return;
     }
 
+    const normalizedRef = referralCodeInput.trim()
+      ? normalizeReferralCode(referralCodeInput)
+      : '';
+    if (normalizedRef && !isValidReferralCodeFormat(normalizedRef)) {
+      setFormError('Referral code should be 4–24 letters, numbers, or dashes (e.g., ADD-APEX-01).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       await onSubmitLead({
@@ -193,12 +223,14 @@ export function MarketingSite({
         baseCity: bizCity.trim(),
         contact: bizContact.trim(),
         preferredPlan: preferredPlanLabel,
+        referralCode: normalizedRef || undefined,
       });
       setSubmittedPreview({
         bizName: bizName.trim(),
         bizTrade: resolvedTrade,
         bizCity: bizCity.trim(),
         bizContact: bizContact.trim(),
+        referralCode: normalizedRef || undefined,
         leadAddons,
       });
     } catch (err) {
@@ -255,6 +287,18 @@ export function MarketingSite({
     (sum, id) => sum + (PACKAGE_ADDONS.find((a) => a.id === id)?.price ?? 0),
     0
   );
+  const brandStarterFullPrice = DAY_ONE_STARTER_ADDONS.reduce(
+    (sum, id) => sum + (PACKAGE_ADDONS.find((a) => a.id === id)?.fullPrice ?? 0),
+    0
+  );
+
+  const handleCopyLaunchCode = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(LAUNCH_PROMO_CODE).catch(() => {});
+    }
+    setCopiedLaunchCode(true);
+    window.setTimeout(() => setCopiedLaunchCode(false), 2200);
+  };
 
   return (
     <div
@@ -275,7 +319,7 @@ export function MarketingSite({
               className="py-16 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
               aria-labelledby="home-overview-heading"
             >
-              {/* Founding 10 Clients Highlight Strip */}
+              {/* Founding 10 Clients Launch Sale Highlight Strip */}
               <div
                 data-testid="home-founding-strip"
                 className="mb-12 rounded-2xl bg-[#070B14] border-2 border-amber-400 px-6 py-5 text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg"
@@ -286,11 +330,26 @@ export function MarketingSite({
                   </div>
                   <div>
                     <p className="text-xs font-extrabold uppercase tracking-widest text-amber-400">
-                      Founding Offer · First {FOUNDING_CLIENT_LIMIT} Clients Only
+                      ON SALE · {LAUNCH_DISCOUNT_PERCENT}% OFF FOR FIRST {FOUNDING_CLIENT_LIMIT}{' '}
+                      LAUNCH CLIENTS · CODE {LAUNCH_PROMO_CODE}
                     </p>
                     <p className="font-display font-bold text-base sm:text-lg text-white mt-0.5">
-                      Launch for $150 setup + $149/mo (or $1,200 outright) with optional $
-                      {MAINTENANCE_MONTHLY_RATE}/mo cancel-anytime maintenance.
+                      Launch for{' '}
+                      <span className="line-through text-slate-400 font-mono font-normal text-sm">
+                        $200
+                      </span>{' '}
+                      <span className="text-amber-300 font-mono">$150</span> setup +{' '}
+                      <span className="line-through text-slate-400 font-mono font-normal text-sm">
+                        $199
+                      </span>{' '}
+                      <span className="text-amber-300 font-mono">$149/mo</span>{' '}
+                      <span className="text-xs font-semibold text-sky-300">(12-Month Contract)</span>{' '}
+                      or{' '}
+                      <span className="line-through text-slate-400 font-mono font-normal text-sm">
+                        $1,600
+                      </span>{' '}
+                      <span className="text-amber-300 font-mono">$1,200</span> outright with code{' '}
+                      <span className="font-mono text-[#38BDF8]">{LAUNCH_PROMO_CODE}</span>.
                     </p>
                   </div>
                 </div>
@@ -299,7 +358,7 @@ export function MarketingSite({
                   onClick={() => onNavigatePage('pricing')}
                   className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#070B14] font-bold text-xs uppercase tracking-wider whitespace-nowrap transition-colors shrink-0 self-start md:self-center"
                 >
-                  See Founding Rates →
+                  Claim {LAUNCH_DISCOUNT_PERCENT}% OFF Sale →
                 </button>
               </div>
 
@@ -446,29 +505,39 @@ export function MarketingSite({
                 </button>
               </div>
 
-              {/* Unmistakable First 10 Clients Founding Pricing Banner */}
+              {/* Unmistakable First 10 Clients 25% OFF LAUNCH10 Sale Banner */}
               <div
                 data-testid="founding-10-banner"
-                className="mb-8 rounded-2xl bg-[#070B14] border-2 border-amber-400 px-6 py-4 text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg"
+                className="mb-8 rounded-2xl bg-[#070B14] border-2 border-amber-400 px-6 py-5 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg"
               >
                 <div className="flex items-start sm:items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/50 flex items-center justify-center text-amber-400 shrink-0">
+                  <div className="w-11 h-11 rounded-xl bg-amber-400/15 border border-amber-400/50 flex items-center justify-center text-amber-400 shrink-0">
                     <Sparkles className="w-5 h-5" />
                   </div>
                   <div>
                     <p className="text-xs font-extrabold uppercase tracking-widest text-amber-400">
-                      Limited Founding Offer — First {FOUNDING_CLIENT_LIMIT} Clients Only
+                      LAUNCH SALE · {LAUNCH_DISCOUNT_PERCENT}% OFF REGULAR PRICES · FIRST{' '}
+                      {FOUNDING_CLIENT_LIMIT} CLIENTS ONLY
                     </p>
                     <p className="font-display font-bold text-base sm:text-lg text-white mt-0.5">
-                      These introductory build &amp; maintenance rates are exclusively for our first{' '}
-                      {FOUNDING_CLIENT_LIMIT} clients.
+                      All prices shown below reflect our {LAUNCH_DISCOUNT_PERCENT}% OFF launch
+                      discount using promo code{' '}
+                      <span className="font-mono text-[#38BDF8]">{LAUNCH_PROMO_CODE}</span>{' '}
+                      (auto-applied at checkout).
                     </p>
                   </div>
                 </div>
-                <div className="shrink-0 flex items-center gap-3 md:text-right">
-                  <div className="px-4 py-2 rounded-xl bg-amber-400 text-[#070B14] font-mono font-extrabold text-xs uppercase tracking-wider whitespace-nowrap">
-                    First {FOUNDING_CLIENT_LIMIT} Clients Only
-                  </div>
+                <div className="shrink-0 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    data-testid="copy-launch10-btn"
+                    onClick={handleCopyLaunchCode}
+                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#070B14] font-mono font-extrabold text-xs uppercase tracking-wider whitespace-nowrap transition-colors"
+                  >
+                    {copiedLaunchCode
+                      ? `Copied ${LAUNCH_PROMO_CODE}!`
+                      : `Code: ${LAUNCH_PROMO_CODE} · 25% OFF`}
+                  </button>
                 </div>
               </div>
 
@@ -482,7 +551,7 @@ export function MarketingSite({
                   <div>
                     <div className="px-6 py-3 bg-[#070B14] flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                        Most Popular · First {FOUNDING_CLIENT_LIMIT} Clients Only
+                        ON SALE · {LAUNCH_DISCOUNT_PERCENT}% OFF · CODE {LAUNCH_PROMO_CODE}
                       </span>
                       <span className="text-xs font-mono text-slate-300">
                         {pricingHasPriority ? 'Priority (< 2 Wks)' : '2-Week Turnaround'}
@@ -490,26 +559,68 @@ export function MarketingSite({
                     </div>
 
                     <div className="p-7 sm:p-8">
-                      <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
-                        {PLANS.growth_plan.name}
-                      </h2>
-                      <div className="mt-3 pb-5 border-b border-[#DCE4F0] flex flex-wrap items-baseline gap-2">
-                        <span className="font-display font-extrabold text-4xl font-mono tabular-nums text-[#070B14]">
-                          $149
+                      <div className="flex items-start justify-between gap-3">
+                        <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
+                          {PLANS.growth_plan.name}
+                        </h2>
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-900 font-mono font-extrabold text-[11px] uppercase tracking-wider shrink-0">
+                          Save {LAUNCH_DISCOUNT_PERCENT}%
                         </span>
-                        <span className="text-sm text-slate-500 font-medium">
-                          / month (12-mo contract) + $150 setup
+                      </div>
+                      <div className="mt-3 pb-5 border-b border-[#DCE4F0] space-y-1.5">
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <span
+                            data-testid="growth-full-price"
+                            className="font-mono text-xl font-bold line-through text-slate-400 tabular-nums"
+                          >
+                            ${PLANS.growth_plan.fullMonthlyAmount}
+                          </span>
+                          <span
+                            data-testid="growth-sale-price"
+                            className="font-display font-extrabold text-4xl font-mono tabular-nums text-[#070B14]"
+                          >
+                            ${PLANS.growth_plan.monthlyAmount}
+                          </span>
+                          <span className="text-sm text-slate-600 font-semibold">/ month</span>
+                          <span
+                            data-testid="growth-contract-badge"
+                            className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-bold"
+                          >
+                            12-Month Contract
+                          </span>
+                          <span className="text-xs font-mono font-bold text-emerald-700">
+                            (Save ${PLANS.growth_plan.fullMonthlyAmount - PLANS.growth_plan.monthlyAmount}/mo)
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-600 font-medium">
+                          12-month contract at{' '}
+                          <strong className="font-mono text-[#070B14]">
+                            ${PLANS.growth_plan.monthlyAmount}/mo
+                          </strong>{' '}
+                          +{' '}
+                          <span className="line-through text-slate-400 font-mono">
+                            ${PLANS.growth_plan.fullDueTodayAmount}
+                          </span>{' '}
+                          <strong className="font-mono text-[#070B14]">
+                            ${PLANS.growth_plan.dueTodayAmount} setup
+                          </strong>
                           {pricingAddonsTotal > 0
                             ? ` + $${pricingAddonsTotal} add-ons (${selectedPricingAddons.length})`
-                            : ''}
-                        </span>
+                            : ''}{' '}
+                          with code{' '}
+                          <strong className="font-mono text-[#2563EB]">{LAUNCH_PROMO_CODE}</strong>
+                        </p>
                       </div>
 
                       <div className="mt-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
                         <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                           <Wrench className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                           <span>
-                            Website Maintenance (${MAINTENANCE_MONTHLY_RATE}/mo value) INCLUDED
+                            Website Maintenance (
+                            <span className="line-through text-emerald-700/70">
+                              ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
+                            </span>{' '}
+                            ${MAINTENANCE_MONTHLY_RATE}/mo value) INCLUDED
                           </span>
                         </p>
                         <p className="text-xs text-emerald-800 leading-relaxed">
@@ -550,7 +661,7 @@ export function MarketingSite({
                       className="w-full py-3.5 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm transition-colors"
                     >
                       {pricingAddonsTotal > 0
-                        ? `Subscribe & Launch (${formatCurrency(growthTotals.dueToday)} Today)`
+                        ? `Subscribe & Launch (${formatCurrency(growthTotals.dueToday)} Today · 25% OFF)`
                         : PLANS.growth_plan.ctaLabel}
                     </button>
                     <p className="text-center text-xs text-slate-500">
@@ -564,7 +675,7 @@ export function MarketingSite({
                   <div>
                     <div className="px-6 py-3 bg-[#F4F7FB] border-b border-[#DCE4F0] flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                        100% Ownership · First {FOUNDING_CLIENT_LIMIT} Clients Only
+                        ON SALE · {LAUNCH_DISCOUNT_PERCENT}% OFF · CODE {LAUNCH_PROMO_CODE}
                       </span>
                       <span className="text-xs font-mono text-slate-500">
                         {pricingHasPriority ? 'Priority (< 2 Wks)' : '2-Week Turnaround'}
@@ -572,16 +683,42 @@ export function MarketingSite({
                     </div>
 
                     <div className="p-7 sm:p-8">
-                      <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
-                        {PLANS.outright_build.name}
-                      </h2>
-                      <div className="mt-3 pb-5 border-b border-[#DCE4F0] flex flex-wrap items-baseline gap-2">
-                        <span className="font-display font-extrabold text-4xl font-mono tabular-nums text-[#070B14]">
-                          $1,200
+                      <div className="flex items-start justify-between gap-3">
+                        <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
+                          {PLANS.outright_build.name}
+                        </h2>
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-mono font-extrabold text-[11px] uppercase tracking-wider shrink-0">
+                          Save $400
                         </span>
-                        <span className="text-sm text-slate-500 font-medium">
-                          one-time ($600 deposit
-                          {pricingAddonsTotal > 0 ? ` + $${pricingAddonsTotal} add-ons` : ''}) ·{' '}
+                      </div>
+                      <div className="mt-3 pb-5 border-b border-[#DCE4F0] space-y-1.5">
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <span
+                            data-testid="outright-full-price"
+                            className="font-mono text-xl font-bold line-through text-slate-400 tabular-nums"
+                          >
+                            ${(PLANS.outright_build.regularBuildTotal ?? 1600).toLocaleString()}
+                          </span>
+                          <span
+                            data-testid="outright-sale-price"
+                            className="font-display font-extrabold text-4xl font-mono tabular-nums text-[#070B14]"
+                          >
+                            ${(PLANS.outright_build.fullBuildTotal ?? 1200).toLocaleString()}
+                          </span>
+                          <span className="text-sm text-slate-600 font-semibold">one-time</span>
+                          <span className="text-xs font-mono font-bold text-emerald-700">
+                            (25% OFF)
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-600 font-medium">
+                          50% deposit today:{' '}
+                          <span className="line-through text-slate-400 font-mono">
+                            ${PLANS.outright_build.fullDueTodayAmount}
+                          </span>{' '}
+                          <strong className="font-mono text-[#070B14]">
+                            ${PLANS.outright_build.dueTodayAmount}
+                          </strong>
+                          {pricingAddonsTotal > 0 ? ` + $${pricingAddonsTotal} add-ons` : ''} ·{' '}
                           <span
                             data-testid="outright-maintenance-rate-label"
                             className="text-[#070B14] font-semibold"
@@ -590,22 +727,26 @@ export function MarketingSite({
                               ? `1st Mo Free → $${MAINTENANCE_MONTHLY_RATE}/mo`
                               : '1st Mo Free · $0/mo after'}
                           </span>
-                        </span>
+                        </p>
                       </div>
 
                       <div className="mt-4 p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 space-y-1">
                         <p className="text-xs font-bold text-[#070B14] flex items-center gap-1.5">
                           <Wrench className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                           <span>
-                            First Month FREE Bug Fixes + Optional ${MAINTENANCE_MONTHLY_RATE}/mo
-                            Maintenance
+                            First Month FREE Bug Fixes + Optional{' '}
+                            <span className="line-through text-slate-400 font-normal">
+                              ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
+                            </span>{' '}
+                            ${MAINTENANCE_MONTHLY_RATE}/mo Maintenance
                           </span>
                         </p>
                         <p className="text-xs text-slate-700 leading-relaxed">
                           Month 1 after launch is <strong>FREE</strong> for bug fixes &amp;
                           adjustments. Add optional{' '}
                           <strong className="font-mono">${MAINTENANCE_MONTHLY_RATE}/month</strong>{' '}
-                          ongoing Website Maintenance—cancel anytime with zero lock-in.
+                          (25% off regular ${FULL_MAINTENANCE_MONTHLY_RATE}/mo) ongoing Website
+                          Maintenance—cancel anytime.
                         </p>
                       </div>
 
@@ -637,7 +778,7 @@ export function MarketingSite({
                       className="w-full py-3.5 px-6 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-sm transition-colors"
                     >
                       {pricingAddonsTotal > 0
-                        ? `Start Outright Build (${formatCurrency(outrightTotals.dueToday)} Today)`
+                        ? `Start Outright Build (${formatCurrency(outrightTotals.dueToday)} Today · 25% OFF)`
                         : PLANS.outright_build.ctaLabel}
                     </button>
                     <p className="text-center text-xs text-slate-500">
@@ -656,13 +797,20 @@ export function MarketingSite({
                   <div className="flex flex-wrap items-center gap-2">
                     <Wrench className="w-4 h-4 text-[#2563EB] shrink-0" />
                     <h3 className="font-display font-bold text-base text-[#070B14]">
-                      Optional Website Maintenance Subscription (${MAINTENANCE_MONTHLY_RATE}/mo ·
-                      Cancel Anytime)
+                      Optional Website Maintenance Subscription (
+                      <span className="line-through text-slate-400 font-mono font-normal">
+                        ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
+                      </span>{' '}
+                      <span className="font-mono text-[#070B14]">${MAINTENANCE_MONTHLY_RATE}/mo</span>{' '}
+                      · 25% OFF w/ {LAUNCH_PROMO_CODE} · Cancel Anytime)
                     </h3>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-3xl">
                     Available on both plans with zero lock-in: <strong>Upfront Build</strong> gets{' '}
                     <strong>Month 1 FREE</strong> for bug fixes, then optional{' '}
+                    <span className="line-through text-slate-400 font-mono">
+                      ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
+                    </span>{' '}
                     <strong className="font-mono">${MAINTENANCE_MONTHLY_RATE}/mo</strong> until
                     canceled. <strong>12-Month Growth Plan</strong> includes maintenance all 12
                     months, then automatically drops to{' '}
@@ -738,7 +886,7 @@ export function MarketingSite({
                       <span>
                         {isBrandStarterActive
                           ? 'Day-One Brand Bundle Selected'
-                          : `Select Day-One Brand Bundle (+$${brandStarterPrice})`}
+                          : `Select Day-One Brand Bundle ($${brandStarterPrice} · Reg. $${brandStarterFullPrice})`}
                       </span>
                     </button>
 
@@ -800,19 +948,24 @@ export function MarketingSite({
                               </div>
                               <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#DCE4F0]/50">
                                 <div className="text-left sm:text-right">
-                                  <span
-                                    className={`font-mono tabular-nums text-base font-bold block ${
-                                      isSelected ? 'text-white' : 'text-[#070B14]'
-                                    }`}
-                                  >
-                                    +${addon.price}
-                                  </span>
+                                  <div className="flex items-baseline gap-2 sm:justify-end">
+                                    <span className="font-mono text-xs line-through text-slate-400">
+                                      +${addon.fullPrice}
+                                    </span>
+                                    <span
+                                      className={`font-mono tabular-nums text-base font-bold ${
+                                        isSelected ? 'text-white' : 'text-[#070B14]'
+                                      }`}
+                                    >
+                                      +${addon.price}
+                                    </span>
+                                  </div>
                                   <span
                                     className={`text-[11px] font-mono ${
                                       isSelected ? 'text-slate-300' : 'text-slate-500'
                                     }`}
                                   >
-                                    {addon.deliverable}
+                                    {addon.deliverable} · 25% OFF
                                   </span>
                                 </div>
                                 <span
@@ -845,12 +998,13 @@ export function MarketingSite({
                                     <Icon className="w-3.5 h-3.5 shrink-0" />
                                     <span>{addon.category}</span>
                                   </span>
-                                  <span
-                                    className={`font-mono tabular-nums text-sm font-bold ${
-                                      isSelected ? 'text-white' : 'text-[#070B14]'
-                                    }`}
-                                  >
-                                    +${addon.price}
+                                  <span className="font-mono tabular-nums text-sm font-bold inline-flex items-baseline gap-1.5">
+                                    <span className="text-xs font-normal line-through text-slate-400">
+                                      ${addon.fullPrice}
+                                    </span>
+                                    <span className={isSelected ? 'text-white' : 'text-[#070B14]'}>
+                                      +${addon.price}
+                                    </span>
                                   </span>
                                 </div>
 
@@ -1013,7 +1167,7 @@ export function MarketingSite({
                                     : 'text-slate-600 hover:text-[#070B14]'
                                 }`}
                               >
-                                $150 Growth Plan
+                                $149/mo Growth (12-Mo Contract)
                               </button>
                               <button
                                 type="button"
@@ -1136,6 +1290,36 @@ export function MarketingSite({
                               />
                             </div>
 
+                            <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-1.5">
+                              <label
+                                htmlFor="bizReferralCode"
+                                className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Client Referral Code (Optional)</span>
+                                </span>
+                                <span className="font-mono font-semibold text-emerald-700 normal-case">
+                                  Rewards Program
+                                </span>
+                              </label>
+                              <input
+                                id="bizReferralCode"
+                                data-testid="quote-referral-code-input"
+                                type="text"
+                                value={referralCodeInput}
+                                onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
+                                placeholder="e.g., ADD-APEX-01"
+                                maxLength={24}
+                                className="w-full px-3.5 py-2 rounded-lg bg-white border border-blue-200 text-[#070B14] placeholder-slate-400 text-xs font-mono uppercase focus:outline-none focus:border-[#2563EB]"
+                              />
+                              <p className="text-[11px] text-slate-600 leading-snug">
+                                Referred by an existing ADD client? Enter their code here—once you
+                                sign up and your site build is accepted, they earn{' '}
+                                <strong>1 Free Month of Maintenance</strong>.
+                              </p>
+                            </div>
+
                             <div className="space-y-1.5">
                               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
                                 Day-One Launch Add-Ons (Optional)
@@ -1214,6 +1398,22 @@ export function MarketingSite({
                                 </strong>
                                 .
                               </p>
+                              {submittedPreview.referralCode && (
+                                <p
+                                  data-testid="quote-referral-confirmed"
+                                  className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                                >
+                                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    Referral code{' '}
+                                    <span className="font-mono font-bold">
+                                      {submittedPreview.referralCode}
+                                    </span>{' '}
+                                    attached — unlocks 1 free month of maintenance once your build is
+                                    signed up &amp; accepted.
+                                  </span>
+                                </p>
+                              )}
                             </div>
                             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                               <button
@@ -1224,6 +1424,7 @@ export function MarketingSite({
                                   setCustomBizTrade('');
                                   setBizCity('');
                                   setBizContact('');
+                                  setReferralCodeInput('');
                                   setLeadAddons([]);
                                 }}
                                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8]"

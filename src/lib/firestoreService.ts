@@ -15,12 +15,15 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from './firebase';
+import { generateClientReferralCode } from './rewards';
 import { createDefaultEngineConfig, createSeedBookings } from './seedData';
 import type {
   BookingEngineConfig,
   BookingStatus,
   InvoiceRecord,
   JobBooking,
+  MaintenanceCoupon,
+  MaintenanceRedemptionMode,
   MaintenanceStatus,
   SubscriptionRecord,
   TestimonialReview,
@@ -59,11 +62,26 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data();
+      const resolvedBiz =
+        typeof data.businessName === 'string' ? data.businessName : user.businessName;
+      const existingCode =
+        typeof data.referralCode === 'string' && data.referralCode.trim()
+          ? data.referralCode.trim().toUpperCase()
+          : generateClientReferralCode(resolvedBiz || String(data.displayName || user.displayName), user.uid);
+
+      if (!data.referralCode) {
+        await updateDoc(ref, {
+          referralCode: existingCode,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+
       return {
         uid: user.uid,
         email: String(data.email || user.email),
         displayName: String(data.displayName || user.displayName),
-        businessName: typeof data.businessName === 'string' ? data.businessName : user.businessName,
+        businessName: resolvedBiz,
+        referralCode: existingCode,
         role: data.role === 'admin' ? 'admin' : 'client',
         photoURL: user.photoURL,
       };
@@ -71,12 +89,17 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
 
     const assignedRole: 'client' | 'admin' =
       user.email.toLowerCase() === 'marleygaubain@gmail.com' ? 'admin' : 'client';
+    const generatedCode = generateClientReferralCode(
+      user.businessName || user.displayName || 'Client',
+      user.uid
+    );
 
     await setDoc(ref, {
       uid: clampString(user.uid, 128),
       email: clampString(user.email, 160),
       displayName: clampString(user.displayName || 'Business Owner', 120),
       businessName: clampString(user.businessName || 'My Business', 120),
+      referralCode: generatedCode,
       role: assignedRole,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -84,6 +107,7 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
 
     return {
       ...user,
+      referralCode: generatedCode,
       role: assignedRole,
     };
   } catch (error) {
@@ -344,14 +368,42 @@ export async function seedStarterWorkspaceForUser(uid: string): Promise<void> {
   }
 }
 
+export async function redeemFirestoreCoupon(
+  couponId: string,
+  params: {
+    redemptionMode: Exclude<MaintenanceRedemptionMode, 'none'>;
+    requestNote?: string;
+    validUntil: string;
+    redeemedAt: string;
+  }
+): Promise<void> {
+  const path = `coupons/${couponId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      status: 'redeemed',
+      redemptionMode: params.redemptionMode,
+      validUntil: clampString(params.validUntil, 30),
+      redeemedAt: clampString(params.redeemedAt, 30),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.requestNote && params.requestNote.trim()) {
+      payload.requestNote = clampString(params.requestNote, 300);
+    }
+    await updateDoc(doc(db, 'coupons', couponId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export function subscribeWorkspaceData(params: {
   uid: string;
   onEngine: (engine: BookingEngineConfig | null) => void;
   onBookings: (bookings: JobBooking[]) => void;
   onSubscription: (sub: SubscriptionRecord | null) => void;
   onInvoices: (invoices: InvoiceRecord[]) => void;
+  onCoupons?: (coupons: MaintenanceCoupon[]) => void;
 }): () => void {
-  const { uid, onEngine, onBookings, onSubscription, onInvoices } = params;
+  const { uid, onEngine, onBookings, onSubscription, onInvoices, onCoupons } = params;
 
   const unsubEngine = onSnapshot(
     doc(db, 'engines', uid),
@@ -484,11 +536,45 @@ export function subscribeWorkspaceData(params: {
     (err) => handleFirestoreError(err, OperationType.LIST, 'invoices')
   );
 
+  let unsubCoupons = () => {};
+  if (onCoupons) {
+    const couponsQuery = query(collection(db, 'coupons'), where('ownerId', '==', uid), limit(50));
+    unsubCoupons = onSnapshot(
+      couponsQuery,
+      (snap) => {
+        const items: MaintenanceCoupon[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            ownerId: String(d.ownerId),
+            code: String(d.code),
+            referralCode: String(d.referralCode),
+            referredBusinessName: String(d.referredBusinessName),
+            status: d.status === 'redeemed' ? 'redeemed' : 'available',
+            redemptionMode:
+              d.redemptionMode === 'subscription_month_credit' ||
+              d.redemptionMode === 'standalone_one_time_pass'
+                ? d.redemptionMode
+                : 'none',
+            requestNote: typeof d.requestNote === 'string' ? d.requestNote : undefined,
+            validUntil: typeof d.validUntil === 'string' ? d.validUntil : undefined,
+            redeemedAt: typeof d.redeemedAt === 'string' ? d.redeemedAt : undefined,
+            createdAt: formatFirestoreDate(d.createdAt),
+            updatedAt: formatFirestoreDate(d.updatedAt),
+          };
+        });
+        onCoupons(items);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'coupons')
+    );
+  }
+
   return () => {
     unsubEngine();
     unsubBookings();
     unsubSub();
     unsubInvoices();
+    unsubCoupons();
   };
 }
 

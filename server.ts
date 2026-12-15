@@ -8,6 +8,8 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   FOUNDING_CLIENT_LIMIT,
+  LAUNCH_DISCOUNT_PERCENT,
+  LAUNCH_PROMO_CODE,
   MAINTENANCE_MONTHLY_RATE,
   PACKAGE_ADDONS,
   PLANS,
@@ -22,6 +24,7 @@ import {
   validateLeadInput,
 } from './src/lib/pricing.ts';
 import {
+  normalizeChatHistory,
   sanitizeSuggestedPages,
   validateContactInput,
   validateReviewInput,
@@ -34,14 +37,22 @@ import {
   verifyPlaintextConstantTime,
   type StoredPasswordHash,
 } from './src/lib/ownerAuth.ts';
+import {
+  canUnlockReferralCoupon,
+  computeOneMonthExpiryDate,
+  isValidReferralCodeFormat,
+  normalizeReferralCode,
+} from './src/lib/rewards.ts';
 import type {
   AddonId,
   AgencyClient,
   ClientBuildStatus,
   GatewayTransaction,
   LeadStatus,
+  MaintenanceCoupon,
   PlanId,
   PreviewLead,
+  ReferralRecord,
   TestimonialReview,
 } from './src/types.ts';
 
@@ -68,7 +79,16 @@ function isOwnerConfigured(): boolean {
   return Boolean(getEnvOwnerCredentials() || claimedOwnerCredential);
 }
 
-const PROMO_CODES: Record<string, { label: string; setupDiscount: number }> = {
+const PROMO_CODES: Record<
+  string,
+  { label: string; setupDiscount: number; percentOff?: number; isLaunchCode?: boolean }
+> = {
+  [LAUNCH_PROMO_CODE]: {
+    label: `25% OFF First ${FOUNDING_CLIENT_LIMIT} Launch Sale`,
+    setupDiscount: 0,
+    percentOff: LAUNCH_DISCOUNT_PERCENT,
+    isLaunchCode: true,
+  },
   LAUNCH50: { label: '$50 Off Setup Fee', setupDiscount: 50 },
   TRADEPRO: { label: '$25 Off Setup Fee', setupDiscount: 25 },
 };
@@ -202,6 +222,50 @@ const gatewayTransactions: GatewayTransaction[] = [
   },
 ];
 
+// Client Referral Rewards & Free Maintenance Coupons (unlocked ONLY after signup + build acceptance)
+const referralRecords: ReferralRecord[] = [
+  {
+    id: 'ref_seed_1',
+    referrerUid: 'demo_client_01',
+    referralCode: 'ADD-APEX-01',
+    referredBusinessName: 'Wasatch Mobile Detailing',
+    referredContact: '(801) 555-0184',
+    status: 'build_accepted',
+    signedUp: true,
+    buildAccepted: true,
+    couponIssued: true,
+    couponId: 'cpn_seed_1',
+    createdAt: 'Dec 4, 2026',
+    updatedAt: 'Dec 11, 2026',
+  },
+  {
+    id: 'ref_seed_2',
+    referrerUid: 'demo_client_01',
+    referralCode: 'ADD-APEX-01',
+    referredBusinessName: 'Summit Window & Gutter Co.',
+    referredContact: '(385) 555-0197',
+    status: 'signed_up',
+    signedUp: true,
+    buildAccepted: false,
+    couponIssued: false,
+    createdAt: 'Dec 13, 2026',
+    updatedAt: 'Dec 14, 2026',
+  },
+];
+
+const rewardCoupons: MaintenanceCoupon[] = [
+  {
+    id: 'cpn_seed_1',
+    ownerId: 'demo_client_01',
+    code: 'FREE-MAINT-1042',
+    referralCode: 'ADD-APEX-01',
+    referredBusinessName: 'Wasatch Mobile Detailing',
+    status: 'available',
+    redemptionMode: 'none',
+    createdAt: 'Dec 11, 2026',
+  },
+];
+
 // Public verified Google Reviews & Website Reviews (merged with Firestore /reviews on the client)
 const publicReviews: TestimonialReview[] = [
   {
@@ -283,11 +347,12 @@ Your job is to answer visitor questions clearly, accurately, and concisely (2–
 
 Accurate facts about Aubain Design and Digital (ADD):
 - What ADD builds: Custom quoting and booking websites for ANY business type (mobile automotive, salons/medspas, home services, detailing, consulting, photography, fitness, etc.), featuring tailored pricing math, flexible 1-hour and 2-hour booking blocks, and private client dashboards.
-- Founding 10 Clients Promotional Pricing (for our first 10 clients only):
-  1. Zero-Down Growth Plan: $150 one-time setup + $149/mo on a 12-month contract. Full website maintenance, hosting, bug fixes, and updates are INCLUDED during the 12-month contract. After the 12-month contract ends, maintenance continues at just $50/mo until canceled anytime.
-  2. The Outright Build: $1,200 total ($600 50% deposit to start, $600 upon launch). Includes Month 1 FREE for bug fixes & adjustments, plus an optional $100/mo Website Maintenance subscription that can be canceled anytime.
-- Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 one-time) delivers in under 2 weeks.
-- Day-One Launch Add-Ons (one-time fees so a business is ready day one): 3D Logo & Brand Kit ($195), Business Card Design with QR Booking Code ($75), Social Media Launch Kit ($125), Google Business Profile & Local SEO Setup ($149), Branded Domain Email Setup ($65), Flyer & Door-Hanger QR Kit ($95).
+- Founding 10 Launch Sale (25% OFF with code LAUNCH10 — for our first 10 clients only):
+  1. Zero-Down Growth Plan: $150 one-time setup (Regular full price $200) + $149/mo on a 12-month contract (Regular full price $199/mo) with code LAUNCH10. Full website maintenance, hosting, bug fixes, and updates are INCLUDED during the 12-month contract. After the 12-month contract ends, maintenance continues at just $50/mo until canceled anytime.
+  2. The Outright Build: $1,200 total (Regular full price $1,600 — save $400 with code LAUNCH10; $600 50% deposit vs $800 full). Includes Month 1 FREE for bug fixes & adjustments, plus an optional $100/mo Website Maintenance subscription (Regular $133/mo) that can be canceled anytime.
+- Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code. For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 1-Month Free Website Maintenance coupon. They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a standalone one-time 30-day maintenance pass with no subscription required).
+- Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 sale / $200 full) delivers in under 2 weeks.
+- Day-One Launch Add-Ons (all 25% OFF with code LAUNCH10): 3D Logo & Brand Kit ($195 sale / $260 full), Business Card Design with QR Booking Code ($75 sale / $100 full), Social Media Launch Kit ($125 sale / $167 full), Google Business Profile & Local SEO Setup ($150 sale / $200 full), Branded Domain Email Setup ($95 sale / $127 full), Flyer & Door-Hanger QR Kit ($85 sale / $113 full).
 - Featured Live Production Build: Skip The Shop L.L.C. (skiptheshop.site) — mobile automotive service with 17-digit VIN decoder, 5-mile free radius + $3/mi up to 20 miles, and custom time blocks.
 - Available pages you can direct users to (ONLY choose from these exact page IDs in suggestedPages):
   - "home": 3D interactive computer workstation showcase and overview.
@@ -489,6 +554,8 @@ async function startServer() {
     const totalSetupRevenue = agencyClients.reduce((sum, c) => sum + c.setupPaid, 0);
     const openLeads = ownerLeads.filter((l) => l.status === 'new' || l.status === 'preview_sent').length;
 
+    const pendingReferrals = referralRecords.filter((r) => !r.couponIssued).length;
+
     return res.json({
       owner: { username: ownerUser, role: 'owner' },
       gatewayMode: stripeClient ? 'stripe' : 'sandbox',
@@ -499,10 +566,14 @@ async function startServer() {
         totalClients: agencyClients.length,
         openLeads,
         totalTransactions: gatewayTransactions.length,
+        pendingReferrals,
+        couponsIssued: rewardCoupons.length,
       },
       clients: agencyClients,
       leads: ownerLeads,
       transactions: gatewayTransactions,
+      referrals: referralRecords,
+      coupons: rewardCoupons,
     });
   });
 
@@ -633,10 +704,161 @@ async function startServer() {
       status: 'onboarding',
       contact: lead.contact,
       notes: lead.ownerNotes || 'Converted from 60-second custom preview request.',
+      referredByCode: lead.referralCode || undefined,
+      buildAccepted: false,
       createdAt: formatToday(),
     };
     agencyClients.unshift(newClient);
+
+    // If this lead used a client referral code, advance referral to 'signed_up' (coupon still waits for build acceptance)
+    if (lead.referralCode) {
+      const existingRef = referralRecords.find(
+        (r) =>
+          r.leadId === lead.id ||
+          (r.referralCode === lead.referralCode &&
+            r.referredBusinessName.toLowerCase() === lead.businessName.toLowerCase())
+      );
+      if (existingRef) {
+        existingRef.signedUp = true;
+        existingRef.clientId = newClient.id;
+        if (!existingRef.buildAccepted) {
+          existingRef.status = 'signed_up';
+        }
+        existingRef.updatedAt = formatToday();
+      } else {
+        referralRecords.unshift({
+          id: `ref_${crypto.randomBytes(4).toString('hex')}`,
+          referrerUid: lead.referralCode === 'ADD-APEX-01' ? 'demo_client_01' : lead.referralCode,
+          referralCode: lead.referralCode,
+          referredBusinessName: lead.businessName,
+          referredContact: lead.contact,
+          leadId: lead.id,
+          clientId: newClient.id,
+          status: 'signed_up',
+          signedUp: true,
+          buildAccepted: false,
+          couponIssued: false,
+          createdAt: formatToday(),
+          updatedAt: formatToday(),
+        });
+      }
+    }
+
     return res.status(201).json({ client: newClient, lead });
+  });
+
+  // Owner marks a referred customer as Signed Up (step 1 before build acceptance)
+  app.post('/api/owner/referrals/:id/mark-signed-up', requireOwnerAuth, (req, res) => {
+    const refRecord = referralRecords.find((r) => r.id === req.params.id);
+    if (!refRecord) return res.status(404).json({ error: 'Referral record not found.' });
+    refRecord.signedUp = true;
+    if (!refRecord.buildAccepted) {
+      refRecord.status = 'signed_up';
+    }
+    refRecord.updatedAt = formatToday();
+    return res.json({ referral: refRecord });
+  });
+
+  // Owner accepts the referred customer's site build -> unlocks 1 Free Month Maintenance Coupon for the referrer
+  app.post('/api/owner/referrals/:id/accept-build', requireOwnerAuth, (req, res) => {
+    const refRecord = referralRecords.find((r) => r.id === req.params.id);
+    if (!refRecord) return res.status(404).json({ error: 'Referral record not found.' });
+
+    if (!refRecord.signedUp) {
+      return res.status(400).json({
+        error: 'The referred customer must sign up before their site build can be accepted.',
+      });
+    }
+
+    if (refRecord.couponIssued) {
+      const existingCoupon = rewardCoupons.find((c) => c.id === refRecord.couponId);
+      return res.json({ referral: refRecord, coupon: existingCoupon || null });
+    }
+
+    refRecord.buildAccepted = true;
+    if (canUnlockReferralCoupon(refRecord)) {
+      const couponId = `cpn_${crypto.randomBytes(4).toString('hex')}`;
+      const couponCode = `FREE-MAINT-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const newCoupon: MaintenanceCoupon = {
+        id: couponId,
+        ownerId: refRecord.referrerUid,
+        code: couponCode,
+        referralCode: refRecord.referralCode,
+        referredBusinessName: refRecord.referredBusinessName,
+        status: 'available',
+        redemptionMode: 'none',
+        createdAt: formatToday(),
+      };
+      rewardCoupons.unshift(newCoupon);
+      refRecord.status = 'build_accepted';
+      refRecord.couponIssued = true;
+      refRecord.couponId = couponId;
+      refRecord.updatedAt = formatToday();
+
+      if (refRecord.clientId) {
+        const linkedClient = agencyClients.find((c) => c.id === refRecord.clientId);
+        if (linkedClient) {
+          linkedClient.buildAccepted = true;
+          if (linkedClient.status === 'onboarding' || linkedClient.status === 'building') {
+            linkedClient.status = 'live';
+          }
+        }
+      }
+
+      return res.status(201).json({ referral: refRecord, coupon: newCoupon });
+    }
+
+    return res.status(400).json({ error: 'Referral is not eligible for coupon issuance yet.' });
+  });
+
+  // Client-scoped Rewards & Maintenance Coupons API (strictly scoped by client's personal referralCode)
+  app.get('/api/rewards/by-code/:code', (req, res) => {
+    const code = normalizeReferralCode(String(req.params.code || ''));
+    if (!isValidReferralCodeFormat(code)) {
+      return res.status(400).json({ error: 'Invalid referral code format.' });
+    }
+    const matchingReferrals = referralRecords.filter((r) => r.referralCode === code);
+    const matchingCoupons = rewardCoupons.filter((c) => c.referralCode === code);
+    return res.json({
+      referralCode: code,
+      referrals: matchingReferrals,
+      coupons: matchingCoupons,
+    });
+  });
+
+  app.post('/api/rewards/redeem', (req, res) => {
+    const couponId = typeof req.body?.couponId === 'string' ? req.body.couponId.trim() : '';
+    const referralCode = normalizeReferralCode(String(req.body?.referralCode || ''));
+    const hasActiveMaintenance = Boolean(req.body?.hasActiveMaintenance);
+    const requestNote =
+      typeof req.body?.requestNote === 'string' ? req.body.requestNote.trim().slice(0, 300) : '';
+
+    if (!couponId || !isValidReferralCodeFormat(referralCode)) {
+      return res.status(400).json({ error: 'Valid couponId and referralCode are required.' });
+    }
+
+    const coupon = rewardCoupons.find(
+      (c) => c.id === couponId && c.referralCode === referralCode
+    );
+    if (!coupon) {
+      return res.status(404).json({ error: 'Maintenance coupon not found for this account.' });
+    }
+    if (coupon.status !== 'available') {
+      return res.status(409).json({ error: 'This maintenance coupon has already been redeemed.' });
+    }
+
+    coupon.status = 'redeemed';
+    coupon.redemptionMode = hasActiveMaintenance
+      ? 'subscription_month_credit'
+      : 'standalone_one_time_pass';
+    if (requestNote) {
+      coupon.requestNote = requestNote;
+    }
+    coupon.redeemedAt = formatToday();
+    coupon.validUntil = computeOneMonthExpiryDate();
+    coupon.updatedAt = formatToday();
+
+    return res.json({ coupon });
   });
 
   // Public inbound preview request intake (visible inside Owner Portal)
@@ -652,11 +874,19 @@ async function startServer() {
     const preferredPlan =
       typeof req.body?.preferredPlan === 'string'
         ? req.body.preferredPlan.trim().slice(0, 120)
-        : 'Zero-Down Growth Plan ($150 Setup + $149/mo)';
+        : 'Zero-Down Growth Plan ($150 Setup + $149/mo · 12-Month Contract)';
+    const rawReferralCode =
+      typeof req.body?.referralCode === 'string' ? req.body.referralCode : '';
+    const normalizedRef = rawReferralCode.trim() ? normalizeReferralCode(rawReferralCode) : '';
 
     const check = validateLeadInput({ businessName, trade, baseCity, contact });
     if (!check.valid) {
       return res.status(400).json({ error: check.error });
+    }
+    if (normalizedRef && !isValidReferralCodeFormat(normalizedRef)) {
+      return res.status(400).json({
+        error: 'Referral code must be 4–24 letters, numbers, or dashes (e.g., ADD-APEX-01).',
+      });
     }
 
     const lead: PreviewLead = {
@@ -667,13 +897,32 @@ async function startServer() {
       baseCity,
       contact,
       preferredPlan,
+      referralCode: normalizedRef || undefined,
       status: 'new',
       ownerNotes: '',
       createdAt: formatToday(),
       updatedAt: formatToday(),
     };
     ownerLeads.unshift(lead);
-    return res.status(201).json({ ok: true, id: lead.id });
+
+    if (normalizedRef) {
+      referralRecords.unshift({
+        id: `ref_${crypto.randomBytes(4).toString('hex')}`,
+        referrerUid: normalizedRef === 'ADD-APEX-01' ? 'demo_client_01' : normalizedRef,
+        referralCode: normalizedRef,
+        referredBusinessName: businessName,
+        referredContact: contact,
+        leadId: lead.id,
+        status: 'quote_submitted',
+        signedUp: false,
+        buildAccepted: false,
+        couponIssued: false,
+        createdAt: formatToday(),
+        updatedAt: formatToday(),
+      });
+    }
+
+    return res.status(201).json({ ok: true, id: lead.id, referralTracked: Boolean(normalizedRef) });
   });
 
   // --- PUBLIC TESTIMONIALS (GOOGLE & WEBSITE REVIEWS) API ---
@@ -769,54 +1018,52 @@ async function startServer() {
       return res.status(400).json({ error: 'Please type a question to ask the assistant.' });
     }
 
-    const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
-    const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
-    for (const entry of rawHistory) {
-      if (
-        entry &&
-        (entry.role === 'user' || entry.role === 'model') &&
-        typeof entry.text === 'string' &&
-        entry.text.trim()
-      ) {
-        contents.push({
-          role: entry.role,
-          parts: [{ text: entry.text.trim().slice(0, 800) }],
-        });
-      }
-    }
-    contents.push({ role: 'user', parts: [{ text: message }] });
+    const normalizedTurns = normalizeChatHistory(req.body?.history, message);
+    const contents = normalizedTurns.map((turn) => ({
+      role: turn.role,
+      parts: [{ text: turn.text }],
+    }));
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const requestPayload = {
+      model: 'gemini-3.5-flash-lite',
+      contents,
+      config: {
+        systemInstruction: ADD_CHAT_SYSTEM_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            reply: {
+              type: Type.STRING,
+              description: 'Helpful, concise answer to the visitor in 2-4 plain-language sentences.',
+            },
+            suggestedPages: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description:
+                '1 to 3 relevant site page IDs from: home, pricing, simulator, features, case-study, testimonials, contact.',
+            },
+          },
+          required: ['reply', 'suggestedPages'],
+        },
+      },
+    };
 
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction: ADD_CHAT_SYSTEM_INSTRUCTION,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description: 'Helpful, concise answer to the visitor in 2-4 plain-language sentences.',
-              },
-              suggestedPages: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description:
-                  '1 to 3 relevant site page IDs from: home, pricing, simulator, features, case-study, testimonials, contact.',
-              },
-            },
-            required: ['reply', 'suggestedPages'],
-          },
-        },
-      });
+      let response;
+      try {
+        response = await ai.models.generateContent(requestPayload);
+      } catch (firstErr) {
+        console.warn('Gemini /api/chat first attempt failed, retrying once:', firstErr);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        response = await ai.models.generateContent(requestPayload);
+      }
 
       const rawText = response.text?.trim() || '';
       let reply = '';
@@ -841,6 +1088,15 @@ async function startServer() {
       return res.json({ reply, suggestedPages });
     } catch (err) {
       console.error('Gemini /api/chat error:', err);
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : 502;
+      if (status === 429) {
+        return res.status(429).json({
+          error: 'The assistant is handling a lot of requests right now. Please wait a few seconds and try again.',
+        });
+      }
       return res.status(502).json({
         error: 'Unable to reach Gemini right now. Please try again in a moment.',
       });
@@ -855,11 +1111,13 @@ async function startServer() {
       plans: PLANS,
       addons: PACKAGE_ADDONS,
       foundingClientLimit: FOUNDING_CLIENT_LIMIT,
+      launchPromoCode: LAUNCH_PROMO_CODE,
+      launchDiscountPercent: LAUNCH_DISCOUNT_PERCENT,
       maintenanceMonthlyRate: MAINTENANCE_MONTHLY_RATE,
       postContractMaintenanceRate: POST_CONTRACT_MAINTENANCE_RATE,
       standardTurnaroundWeeks: STANDARD_TURNAROUND_WEEKS,
       priorityTurnaroundFee: PRIORITY_TURNAROUND_FEE,
-      supportedPromoHints: ['LAUNCH50', 'TRADEPRO'],
+      supportedPromoHints: [LAUNCH_PROMO_CODE],
     });
   });
 
@@ -867,7 +1125,7 @@ async function startServer() {
     const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
     const promo = PROMO_CODES[rawCode];
     if (!promo) {
-      return res.status(404).json({ valid: false, error: 'Promo code not recognized.' });
+      return res.status(404).json({ valid: false, error: 'Promo code not recognized. Try LAUNCH10 for 25% off.' });
     }
     return res.json({ valid: true, code: rawCode, ...promo });
   });
@@ -886,6 +1144,10 @@ async function startServer() {
         Boolean(req.body?.priorityTurnaround)
       );
       const includeMaintenance = req.body?.includeMaintenance !== false;
+      const applyLaunchCode =
+        typeof req.body?.applyLaunchCode === 'boolean'
+          ? req.body.applyLaunchCode
+          : promoCode === LAUNCH_PROMO_CODE || promoCode === '';
 
       const plan = PLANS[planId];
       if (!plan) {
@@ -899,11 +1161,13 @@ async function startServer() {
       }
 
       const promo = promoCode ? PROMO_CODES[promoCode] : undefined;
+      const effectiveLaunchApplied = Boolean(applyLaunchCode || promo?.isLaunchCode);
       const totals = calculateCheckoutTotals({
         planId,
         promoDiscount: promo?.setupDiscount ?? 0,
         addonIds: selectedAddons,
         includeMaintenance,
+        applyLaunchCode: effectiveLaunchApplied,
       });
       const baseSetupDue = Math.max(0, totals.baseDueToday - totals.discount);
       const dueToday = totals.dueToday;

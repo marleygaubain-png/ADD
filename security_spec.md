@@ -8,6 +8,7 @@
 4. **Lead PII Protection (`leads/{leadId}`)**: Preview leads contain business contact information (`contact`). Reading, listing, updating, or deleting leads is restricted strictly to the lead's authenticated `ownerId` or a verified admin. Public unauthenticated lead creation is forbidden from reading back any documents and is strictly bounded by field allowlists, max lengths, and `status == 'new'`.
 5. **Subscription & Immutable Invoices (`subscriptions/{userId}`, `invoices/{invoiceId}`)**: Users can only read/manage their own subscription record and view their own billing invoices. Invoices are immutable after creation (non-admins cannot edit or delete historical receipts).
 6. **Temporal & Structural Integrity**: Every `createdAt` and `updatedAt` timestamp must match `request.time` (server timestamp). Every string field has strict `.size()` bounds matching `firebase-blueprint.json`, and every document ID matches `^[a-zA-Z0-9_-]{1,128}$`.
+7. **Referral Maintenance Coupons (`coupons/{couponId}`)**: Only verified agency admins can create (`issue`) a free-month maintenance coupon (after a referred customer signs up and has their site build accepted). Owning clients (`ownerId == request.auth.uid`) may read their own coupons and perform a single one-time transition from `status == 'available'` to `status == 'redeemed'` with strict `affectedKeys().hasOnly(...)` allowlisting and terminal locking once redeemed.
 
 ## 2. The "Dirty Dozen" Payloads (Must All Be Denied)
 
@@ -22,4 +23,4 @@
 9. **Client Timestamp Forgery**: Creating a booking with a backdated client timestamp instead of `request.time`.
 10. **Immutable Field Reassignment**: Updating a booking to change `ownerId` or `createdAt`.
 11. **Oversized String Payload (Denial of Wallet)**: Submitting a `businessName` exceeding 120 characters or `ownerNotes` exceeding 400 characters.
-12. **Invalid Plan / Negative Price Manipulation**: Creating a subscription with an unrecognized `planId: "free_forever"` or negative `monthlyAmount: -100`.
+12. **Invalid Plan / Coupon Forgery & Replay**: Creating a subscription with an unrecognized `planId: "free_forever"`, or a non-admin creating a `coupons/{id}` document directly or re-redeeming a coupon whose `status` is already `"redeemed"`.

@@ -6,7 +6,11 @@ import type { MarketingPage } from '../types';
  */
 
 export function isOwnerPortalUrl(hash: string, search = ''): boolean {
-  const normalizedHash = (hash || '').trim().toLowerCase().replace(/\/+$/, '');
+  const normalizedHash = (hash || '')
+    .trim()
+    .split('?')[0]
+    .toLowerCase()
+    .replace(/\/+$/, '');
   if (normalizedHash === '#owner' || normalizedHash === '#/owner') {
     return true;
   }
@@ -20,7 +24,12 @@ export function isOwnerPortalUrl(hash: string, search = ''): boolean {
 }
 
 export function parseMarketingPageFromHash(hash: string): MarketingPage {
-  const normalized = (hash || '').trim().toLowerCase().replace(/^#\/?/, '').replace(/\/+$/, '');
+  const normalized = (hash || '')
+    .trim()
+    .split('?')[0]
+    .toLowerCase()
+    .replace(/^#\/?/, '')
+    .replace(/\/+$/, '');
   switch (normalized) {
     case 'pricing':
     case 'plans':

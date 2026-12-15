@@ -2,17 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   Download,
+  Gift,
   LayoutDashboard,
+  Link2,
   LogOut,
   Menu,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sliders,
   Sparkles,
+  Ticket,
   Trash2,
   Wrench,
   X,
@@ -30,6 +36,7 @@ import {
   computeDashboardMetrics,
   formatCurrency,
 } from '../lib/pricing';
+import { computeRewardsSummary, determineRedemptionMode } from '../lib/rewards';
 import type {
   AddonId,
   BookingEngineConfig,
@@ -37,7 +44,9 @@ import type {
   DashboardTab,
   InvoiceRecord,
   JobBooking,
+  MaintenanceCoupon,
   PlanId,
+  ReferralRecord,
   SubscriptionRecord,
   TradeKey,
   UserProfile,
@@ -51,6 +60,11 @@ interface DashboardProps {
   bookings: JobBooking[];
   subscription: SubscriptionRecord | null;
   invoices: InvoiceRecord[];
+  referralCode: string;
+  referrals: ReferralRecord[];
+  coupons: MaintenanceCoupon[];
+  onRedeemCoupon: (couponId: string, requestNote?: string) => Promise<MaintenanceCoupon>;
+  onRefreshRewards: () => Promise<void>;
   onBackToSite: () => void;
   onSignOut: () => void;
   onConnectGoogle: () => Promise<void>;
@@ -89,6 +103,11 @@ export function Dashboard({
   bookings,
   subscription,
   invoices,
+  referralCode,
+  referrals,
+  coupons,
+  onRedeemCoupon,
+  onRefreshRewards,
   onBackToSite,
   onSignOut,
   onConnectGoogle,
@@ -106,6 +125,13 @@ export function Dashboard({
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingFilter, setBookingFilter] = useState<'all' | BookingStatus>('all');
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Rewards & Referrals State
+  const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
+  const [couponNotes, setCouponNotes] = useState<Record<string, string>>({});
+  const [redeemingCouponId, setRedeemingCouponId] = useState<string | null>(null);
+  const [refreshingRewards, setRefreshingRewards] = useState(false);
+  const [rewardsError, setRewardsError] = useState<string | null>(null);
 
   // New Job Modal State
   const [newJobOpen, setNewJobOpen] = useState(false);
@@ -168,6 +194,16 @@ export function Dashboard({
   const metrics = useMemo(
     () => computeDashboardMetrics(bookings, subscription),
     [bookings, subscription]
+  );
+
+  const rewardsSummary = useMemo(
+    () => computeRewardsSummary(referrals, coupons),
+    [referrals, coupons]
+  );
+
+  const currentRedemptionMode = useMemo(
+    () => determineRedemptionMode(subscription),
+    [subscription]
   );
 
   const filteredBookings = useMemo(() => {
@@ -305,6 +341,45 @@ export function Dashboard({
     URL.revokeObjectURL(url);
   };
 
+  const handleCopyReferral = async (type: 'code' | 'link') => {
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/#pricing?ref=${encodeURIComponent(referralCode)}`
+        : `/#pricing?ref=${encodeURIComponent(referralCode)}`;
+    const value = type === 'code' ? referralCode : shareUrl;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts; still provide feedback
+    }
+    setCopiedType(type);
+    showNotice(
+      type === 'code'
+        ? `Copied your referral code (${referralCode}) to clipboard.`
+        : `Copied your personal referral link to clipboard.`
+    );
+    setTimeout(() => setCopiedType((cur) => (cur === type ? null : cur)), 2500);
+  };
+
+  const handleRedeemCouponClick = async (coupon: MaintenanceCoupon) => {
+    setRewardsError(null);
+    setRedeemingCouponId(coupon.id);
+    try {
+      const redeemed = await onRedeemCoupon(coupon.id, couponNotes[coupon.id] || '');
+      const modeText =
+        redeemed.redemptionMode === 'subscription_month_credit'
+          ? 'applied as 1 free month credit on your maintenance subscription'
+          : 'activated as a One-Time 30-Day Standalone Maintenance Pass (no subscription required)';
+      showNotice(`Coupon ${redeemed.code} redeemed — ${modeText}!`);
+    } catch (err) {
+      setRewardsError(
+        err instanceof Error ? err.message : 'Unable to redeem coupon right now. Please try again.'
+      );
+    } finally {
+      setRedeemingCouponId(null);
+    }
+  };
+
   const navItems: {
     id: DashboardTab;
     label: string;
@@ -315,6 +390,12 @@ export function Dashboard({
     { id: 'bookings', label: 'Bookings & Calendar', icon: CalendarClock, count: bookings.length },
     { id: 'engine', label: 'Booking Engine', icon: Sliders },
     { id: 'billing', label: 'Subscription & Billing', icon: CreditCard },
+    {
+      id: 'rewards',
+      label: 'Rewards & Referrals',
+      icon: Gift,
+      count: rewardsSummary.availableCoupons,
+    },
   ];
 
   const activeTabLabel = navItems.find((item) => item.id === activeTab)?.label || 'Overview';
@@ -541,7 +622,9 @@ export function Dashboard({
                   </p>
                   <p className="text-xs text-[#2563EB] mt-1 truncate font-medium">
                     {subscription
-                      ? `${subscription.planName} · ${
+                      ? `${subscription.planName}${
+                          subscription.planId === 'growth_plan' ? ' (12-Mo Contract)' : ''
+                        } · ${
                           subscription.maintenanceStatus === 'canceled'
                             ? 'Maintenance Off'
                             : subscription.planId === 'growth_plan'
@@ -551,6 +634,37 @@ export function Dashboard({
                       : 'Activate in Billing'}
                   </p>
                 </div>
+              </div>
+
+              {/* Referral Rewards Quick Callout */}
+              <div className="rounded-xl bg-[#070B14] text-white border border-[#1E293B] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#2563EB]/20 border border-[#38BDF8]/30 flex items-center justify-center shrink-0">
+                    <Gift className="w-5 h-5 text-[#38BDF8]" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="font-display font-bold text-sm sm:text-base text-white">
+                      Referral Rewards · Your Code:{' '}
+                      <span className="font-mono text-[#38BDF8]">{referralCode}</span>
+                    </p>
+                    <p className="text-xs text-slate-300">
+                      Earn 1 free month of maintenance for every referred business whose site build
+                      is accepted. You have{' '}
+                      <strong className="text-[#10B981] font-mono">
+                        {rewardsSummary.availableCoupons} available free-month{' '}
+                        {rewardsSummary.availableCoupons === 1 ? 'coupon' : 'coupons'}
+                      </strong>{' '}
+                      redeemable anytime—subscribed or not.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeTab('rewards')}
+                  className="px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
+                >
+                  Open Rewards Wallet
+                </button>
               </div>
 
               {/* Empty Starter CTA for brand new cloud accounts */}
@@ -1164,16 +1278,27 @@ export function Dashboard({
                     </div>
                     <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 bg-white">
                       <div className="space-y-1.5">
-                        <h2
-                          data-testid="billing-plan-name"
-                          className="font-display font-bold text-2xl text-[#070B14]"
-                        >
-                          {subscription.planName}
-                        </h2>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2
+                            data-testid="billing-plan-name"
+                            className="font-display font-bold text-2xl text-[#070B14]"
+                          >
+                            {subscription.planName}
+                          </h2>
+                          {subscription.planId === 'growth_plan' && (
+                            <span
+                              data-testid="billing-contract-term"
+                              className="text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-blue-50 text-[#1D4ED8] border border-blue-200"
+                            >
+                              12-MONTH CONTRACT
+                            </span>
+                          )}
+                        </div>
                         <p className="text-sm text-[#475569] font-mono tabular-nums">
-                          {formatCurrency(subscription.monthlyAmount)}/month · Card{' '}
-                          {subscription.cardBrand} ending in {subscription.cardLast4} · Next renewal{' '}
-                          {subscription.nextBillingDate}
+                          {formatCurrency(subscription.monthlyAmount)}/month
+                          {subscription.planId === 'growth_plan' ? ' (12-Month Contract)' : ''} ·
+                          Card {subscription.cardBrand} ending in {subscription.cardLast4} · Next
+                          renewal {subscription.nextBillingDate}
                         </p>
                         <p className="text-xs text-[#64748B]">
                           Billing Email: {subscription.billingEmail} · Ref: {subscription.sessionRef}
@@ -1265,6 +1390,20 @@ export function Dashboard({
                             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                             <span>No lock-in on maintenance — cancel or restart with one click.</span>
                           </p>
+                          {rewardsSummary.availableCoupons > 0 && (
+                            <p className="text-xs text-[#2563EB] font-medium">
+                              You have {rewardsSummary.availableCoupons} free-month referral{' '}
+                              {rewardsSummary.availableCoupons === 1 ? 'coupon' : 'coupons'} ready —{' '}
+                              <button
+                                type="button"
+                                onClick={() => onChangeTab('rewards')}
+                                className="underline font-bold hover:text-[#1D4ED8]"
+                              >
+                                redeem anytime in Rewards (even without a subscription)
+                              </button>
+                              .
+                            </p>
+                          )}
                         </div>
 
                         <div className="shrink-0">
@@ -1318,7 +1457,7 @@ export function Dashboard({
                   </h2>
                   <p className="text-sm text-[#475569] max-w-lg mx-auto">
                     Founding rates for our first {FOUNDING_CLIENT_LIMIT} clients: choose the
-                    Zero-Down Growth Plan ($150 setup + $149/mo for 12 mos with maintenance
+                    Zero-Down Growth Plan ($150 setup + $149/mo · 12-Month Contract with maintenance
                     included → $50/mo after) or The Outright Build ($600 deposit · 1st month FREE
                     bug fixes → optional $100/mo maintenance), plus optional Priority Turnaround
                     (+${PRIORITY_TURNAROUND_FEE}).
@@ -1490,6 +1629,422 @@ export function Dashboard({
                     </table>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: REWARDS & REFERRALS */}
+          {activeTab === 'rewards' && (
+            <div data-testid="dashboard-rewards-tab" className="space-y-6">
+              {/* Hero Referral Share Card */}
+              <div className="rounded-2xl bg-[#070B14] text-white border border-[#1E293B] overflow-hidden shadow-lg">
+                <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="space-y-2.5 max-w-2xl">
+                    <div className="inline-flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-[#38BDF8]">
+                      <Gift className="w-4 h-4" />
+                      <span>ADD Client Referral Rewards Program</span>
+                    </div>
+                    <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight">
+                      Send a New Client, Earn 1 Free Month of Maintenance
+                    </h2>
+                    <p className="text-sm text-slate-300 leading-relaxed">
+                      Share your personal referral code below. When a referred business submits a
+                      quote using your code, signs up, and has their website build accepted by ADD,
+                      a <strong className="text-white">1-Month Free Maintenance Coupon</strong>{' '}
+                      automatically unlocks in your account. Redeem it at any time—whether you have
+                      an active maintenance subscription or want to use it as a one-time 1-month
+                      pass with no subscription required.
+                    </p>
+                  </div>
+
+                  {/* Personal Code Box */}
+                  <div className="w-full lg:w-80 shrink-0 rounded-xl bg-[#0F172A] border border-[#38BDF8]/30 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                        Your Referral Code
+                      </span>
+                      <span className="text-[11px] font-mono text-[#10B981] font-semibold">
+                        ACTIVE
+                      </span>
+                    </div>
+                    <div
+                      data-testid="client-referral-code"
+                      className="px-3.5 py-2.5 rounded-lg bg-[#070B14] border border-[#1E293B] font-mono font-extrabold text-xl tracking-wider text-[#38BDF8] text-center select-all"
+                    >
+                      {referralCode}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyReferral('code')}
+                        className="py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        {copiedType === 'code' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy Code</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyReferral('link')}
+                        className="py-2 px-3 rounded-lg bg-[#1E293B] hover:bg-slate-700 text-slate-100 font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        {copiedType === 'link' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                            <span>Link Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Copy Link</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3-Step Qualification Rule Strip */}
+                <div className="grid grid-cols-1 md:grid-cols-3 border-t border-[#1E293B] divide-y md:divide-y-0 md:divide-x divide-[#1E293B] bg-[#0B1220]">
+                  <div className="p-4 flex items-start gap-3">
+                    <span className="w-6 h-6 rounded-md bg-[#2563EB]/20 border border-[#38BDF8]/40 text-[#38BDF8] font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                      1
+                    </span>
+                    <div>
+                      <p className="text-xs font-bold text-white">Friend Uses Code on Quote</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Your referral enters <span className="font-mono text-slate-200">{referralCode}</span>{' '}
+                        when submitting their free mockup quote request.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-4 flex items-start gap-3">
+                    <span className="w-6 h-6 rounded-md bg-[#2563EB]/20 border border-[#38BDF8]/40 text-[#38BDF8] font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                      2
+                    </span>
+                    <div>
+                      <p className="text-xs font-bold text-white">Signs Up &amp; Build Accepted</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        The new customer must sign up for a plan and have their website build
+                        accepted before your coupon is issued.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-4 flex items-start gap-3">
+                    <span className="w-6 h-6 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                      3
+                    </span>
+                    <div>
+                      <p className="text-xs font-bold text-white">Redeem Anytime — Subscribed or Not</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Use as a free month on your active maintenance plan OR as a standalone
+                        one-time 30-day maintenance pass ($0 recurring).
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Rewards KPI Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="card-light rounded-xl p-4 sm:p-5">
+                  <p className="text-xs font-semibold text-[#64748B]">Available Coupons</p>
+                  <p
+                    data-testid="rewards-available-count"
+                    className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#059669] mt-1"
+                  >
+                    {rewardsSummary.availableCoupons}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mt-0.5">Ready to redeem anytime</p>
+                </div>
+                <div className="card-light rounded-xl p-4 sm:p-5">
+                  <p className="text-xs font-semibold text-[#64748B]">Pending Referrals</p>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-amber-600 mt-1">
+                    {rewardsSummary.pendingReferrals}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mt-0.5">Awaiting signup / build OK</p>
+                </div>
+                <div className="card-light rounded-xl p-4 sm:p-5">
+                  <p className="text-xs font-semibold text-[#64748B]">Accepted Builds</p>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#2563EB] mt-1">
+                    {rewardsSummary.acceptedReferrals}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mt-0.5">Qualified referrals</p>
+                </div>
+                <div className="card-light rounded-xl p-4 sm:p-5">
+                  <p className="text-xs font-semibold text-[#64748B]">Redeemed Free Months</p>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1">
+                    {rewardsSummary.redeemedCoupons}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mt-0.5">
+                    {rewardsSummary.totalMonthsEarned} total months earned
+                  </p>
+                </div>
+              </div>
+
+              {rewardsError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm flex items-center justify-between gap-2"
+                >
+                  <span>{rewardsError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRewardsError(null)}
+                    aria-label="Dismiss rewards error"
+                    className="text-red-500 hover:text-red-800"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Free Maintenance Coupons Wallet */}
+              <div className="card-light rounded-2xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display font-bold text-base text-[#070B14] flex items-center gap-2">
+                      <Ticket className="w-4 h-4 text-[#2563EB]" />
+                      <span>Your Free Maintenance Coupons</span>
+                    </h3>
+                    <p
+                      data-testid="rewards-redemption-mode-note"
+                      className="text-xs text-[#475569] mt-0.5"
+                    >
+                      {currentRedemptionMode === 'subscription_month_credit'
+                        ? 'Your maintenance plan is active — redeeming a coupon applies a 1-Month Subscription Maintenance Credit to your account.'
+                        : 'No active maintenance subscription detected — redeeming a coupon activates a One-Time 30-Day Standalone Maintenance Pass ($0 recurring, no subscription required).'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={refreshingRewards}
+                    onClick={async () => {
+                      setRefreshingRewards(true);
+                      try {
+                        await onRefreshRewards();
+                        showNotice('Checked for newly accepted referral rewards.');
+                      } finally {
+                        setRefreshingRewards(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#CBD5E1] text-xs font-semibold text-[#070B14] inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${refreshingRewards ? 'animate-spin' : ''}`}
+                    />
+                    <span>Refresh Status</span>
+                  </button>
+                </div>
+
+                <div data-testid="rewards-coupons-list" className="divide-y divide-[#DCE4F0]">
+                  {coupons.length === 0 ? (
+                    <div className="p-8 text-center space-y-2">
+                      <p className="text-sm font-semibold text-[#070B14]">
+                        No maintenance coupons unlocked yet.
+                      </p>
+                      <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                        Share your referral code <span className="font-mono font-bold">{referralCode}</span>{' '}
+                        with another business owner. Once they submit a quote with your code, sign
+                        up, and have their site build accepted, your 1-month free coupon appears
+                        here.
+                      </p>
+                    </div>
+                  ) : (
+                    coupons.map((coupon) => {
+                      const isAvailable = coupon.status === 'available';
+                      const isRedeeming = redeemingCouponId === coupon.id;
+                      return (
+                        <div
+                          key={coupon.id}
+                          data-testid={`coupon-card-${coupon.id}`}
+                          className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F8FAFC]"
+                        >
+                          <div className="space-y-1.5 flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-extrabold text-sm text-[#070B14]">
+                                {coupon.code}
+                              </span>
+                              <span
+                                className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-md ${
+                                  isAvailable
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                                }`}
+                              >
+                                {isAvailable ? 'AVAILABLE · 1 FREE MONTH' : 'REDEEMED'}
+                              </span>
+                              {!isAvailable && (
+                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                  {coupon.redemptionMode === 'standalone_one_time_pass'
+                                    ? 'One-Time 30-Day Pass · No Subscription Required'
+                                    : '1-Month Subscription Credit'}
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-xs sm:text-sm text-[#475569]">
+                              Earned from accepted build:{' '}
+                              <strong className="text-[#070B14]">
+                                {coupon.referredBusinessName}
+                              </strong>{' '}
+                              · Issued {coupon.createdAt}
+                            </p>
+
+                            {isAvailable ? (
+                              <p className="text-xs text-[#059669] font-medium">
+                                {currentRedemptionMode === 'subscription_month_credit'
+                                  ? 'Will apply as a 1-Month Credit toward your active maintenance plan.'
+                                  : 'Will activate a One-Time 30-Day Standalone Maintenance Pass — no subscription required, $0 recurring.'}
+                              </p>
+                            ) : (
+                              <div className="text-xs text-[#475569] space-y-0.5">
+                                <p className="font-mono text-[#059669] font-semibold">
+                                  Redeemed {coupon.redeemedAt} · Coverage active through{' '}
+                                  {coupon.validUntil}
+                                </p>
+                                {coupon.requestNote && (
+                                  <p className="text-[#475569]">
+                                    Maintenance Request: <span className="italic">{coupon.requestNote}</span>
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {isAvailable ? (
+                            <div className="w-full lg:w-80 shrink-0 space-y-2">
+                              <input
+                                type="text"
+                                aria-label={`Maintenance request note for ${coupon.code}`}
+                                value={couponNotes[coupon.id] || ''}
+                                onChange={(e) =>
+                                  setCouponNotes((prev) => ({
+                                    ...prev,
+                                    [coupon.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Optional: list updates or fixes you want this month..."
+                                className="w-full px-3 py-2 rounded-lg bg-[#F4F7FB] border border-[#CBD5E1] text-xs text-[#070B14] placeholder-[#94A3B8] focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                              />
+                              <button
+                                type="button"
+                                disabled={isRedeeming}
+                                data-testid={`redeem-coupon-${coupon.id}`}
+                                onClick={() => handleRedeemCouponClick(coupon)}
+                                className="w-full py-2.5 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs transition-colors shadow-sm"
+                              >
+                                {isRedeeming
+                                  ? 'Redeeming Coupon...'
+                                  : currentRedemptionMode === 'subscription_month_credit'
+                                  ? 'Redeem 1-Month Subscription Credit'
+                                  : 'Redeem One-Time 1-Month Pass (No Sub Needed)'}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="shrink-0 flex items-center gap-1.5 text-xs font-bold text-[#059669] bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg self-start lg:self-center">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>Applied</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Referral Qualification Tracker */}
+              <div className="card-light rounded-2xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-bold text-base text-[#070B14]">
+                      Referral Qualification Tracker
+                    </h3>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Only businesses that submitted your referral code appear here. Coupons unlock
+                      once all 3 milestones are verified.
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs text-[#64748B] whitespace-nowrap">
+                    {referrals.length} {referrals.length === 1 ? 'referral' : 'referrals'}
+                  </span>
+                </div>
+
+                <div data-testid="rewards-referrals-list" className="divide-y divide-[#DCE4F0]">
+                  {referrals.length === 0 ? (
+                    <div className="p-8 text-center text-xs sm:text-sm text-[#64748B]">
+                      No referred quotes recorded with code{' '}
+                      <span className="font-mono font-bold text-[#070B14]">{referralCode}</span>{' '}
+                      yet.
+                    </div>
+                  ) : (
+                    referrals.map((ref) => (
+                      <div
+                        key={ref.id}
+                        className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[#F8FAFC]"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-display font-bold text-sm sm:text-base text-[#070B14]">
+                            {ref.referredBusinessName}
+                          </p>
+                          <p className="text-xs text-[#64748B]">
+                            Code <span className="font-mono">{ref.referralCode}</span> · Quote
+                            submitted {ref.createdAt}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                              1. Quote w/ Code ✓
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded border font-semibold ${
+                                ref.signedUp
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              2. Signed Up {ref.signedUp ? '✓' : '· Pending'}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded border font-semibold ${
+                                ref.buildAccepted
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              3. Build Accepted {ref.buildAccepted ? '✓' : '· Pending'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {ref.status === 'build_accepted' ? (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Free Month Unlocked</span>
+                            </span>
+                          ) : ref.status === 'signed_up' ? (
+                            <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-50 text-[#1D4ED8] border border-blue-200 text-xs font-semibold">
+                              Signed Up · Awaiting Build Acceptance
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
+                              Quote Submitted · Awaiting Signup
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
           )}

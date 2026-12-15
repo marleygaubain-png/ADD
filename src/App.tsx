@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -6,6 +6,7 @@ import {
   createJobBooking,
   deleteJobBooking,
   ensureUserProfile,
+  redeemFirestoreCoupon,
   saveEngineConfig,
   seedStarterWorkspaceForUser,
   sendQuoteAdjustment,
@@ -18,7 +19,9 @@ import {
   DEMO_USER,
   createDefaultEngineConfig,
   createSeedBookings,
+  createSeedCoupons,
   createSeedInvoices,
+  createSeedReferrals,
   createSeedSubscription,
 } from './lib/seedData';
 import { Navbar } from './components/Navbar';
@@ -39,6 +42,11 @@ import {
   normalizeAddonIds,
 } from './lib/pricing';
 import {
+  determineRedemptionMode,
+  generateClientReferralCode,
+  redeemMaintenanceCouponRecord,
+} from './lib/rewards';
+import {
   buildCleanSiteUrl,
   isOwnerPortalUrl,
   parseMarketingPageFromHash,
@@ -51,9 +59,11 @@ import type {
   DashboardTab,
   InvoiceRecord,
   JobBooking,
+  MaintenanceCoupon,
   MaintenanceStatus,
   MarketingPage,
   PlanId,
+  ReferralRecord,
   SubscriptionRecord,
   UserProfile,
 } from './types';
@@ -105,6 +115,45 @@ export default function App() {
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(() =>
     createSeedInvoices(DEMO_USER.uid)
   );
+  const [referrals, setReferrals] = useState<ReferralRecord[]>(() =>
+    createSeedReferrals(DEMO_USER.referralCode || 'ADD-APEX-01')
+  );
+  const [apiCoupons, setApiCoupons] = useState<MaintenanceCoupon[]>(() =>
+    createSeedCoupons(DEMO_USER.uid, DEMO_USER.referralCode || 'ADD-APEX-01')
+  );
+  const [firestoreCoupons, setFirestoreCoupons] = useState<MaintenanceCoupon[]>([]);
+
+  const clientReferralCode = useMemo(() => {
+    if (!user) return DEMO_USER.referralCode || 'ADD-APEX-01';
+    return (
+      user.referralCode ||
+      generateClientReferralCode(engine.businessName || user.displayName, user.uid)
+    );
+  }, [user, engine.businessName]);
+
+  const coupons = useMemo(() => {
+    const merged = new Map<string, MaintenanceCoupon>();
+    for (const coupon of apiCoupons) merged.set(coupon.id, coupon);
+    for (const coupon of firestoreCoupons) merged.set(coupon.id, coupon);
+    return Array.from(merged.values());
+  }, [apiCoupons, firestoreCoupons]);
+
+  const refreshRewards = useCallback(async (codeToLoad: string) => {
+    if (!codeToLoad) return;
+    try {
+      const res = await fetch(`/api/rewards/by-code/${encodeURIComponent(codeToLoad)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.referrals)) {
+        setReferrals(data.referrals);
+      }
+      if (Array.isArray(data.coupons)) {
+        setApiCoupons(data.coupons);
+      }
+    } catch {
+      // Keep local seed/current state if network temporarily unavailable
+    }
+  }, []);
 
   // Sync standalone /#owner URL hash AND multi-page marketing hashes (#home, #pricing, #simulator, #features, #case-study)
   useEffect(() => {
@@ -210,10 +259,17 @@ export default function App() {
       onBookings: setBookings,
       onSubscription: setSubscription,
       onInvoices: setInvoices,
+      onCoupons: setFirestoreCoupons,
     });
 
     return unsubscribe;
   }, [authReady, user?.uid, user?.isDemo]);
+
+  // Sync client-scoped referral progress and newly accepted build coupons from backend
+  useEffect(() => {
+    if (!user || view !== 'dashboard') return;
+    void refreshRewards(clientReferralCode);
+  }, [user?.uid, view, dashboardTab, clientReferralCode, refreshRewards]);
 
   // Verify returning Stripe Checkout session if present in query params
   useEffect(() => {
@@ -278,6 +334,8 @@ export default function App() {
     setBookings(createSeedBookings(DEMO_USER.uid));
     setSubscription(createSeedSubscription(DEMO_USER.uid, DEMO_USER.email));
     setInvoices(createSeedInvoices(DEMO_USER.uid));
+    setFirestoreCoupons([]);
+    void refreshRewards(DEMO_USER.referralCode || 'ADD-APEX-01');
     setView('dashboard');
   };
 
@@ -286,6 +344,7 @@ export default function App() {
       await signOut(auth);
     }
     setUser(null);
+    setFirestoreCoupons([]);
     setView('marketing');
   };
 
@@ -395,6 +454,7 @@ export default function App() {
     baseCity: string;
     contact: string;
     preferredPlan: string;
+    referralCode?: string;
   }) => {
     const res = await fetch('/api/leads/public', {
       method: 'POST',
@@ -405,6 +465,61 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || 'Unable to submit preview request.');
     }
+  };
+
+  const handleRedeemCoupon = async (
+    couponId: string,
+    requestNote?: string
+  ): Promise<MaintenanceCoupon> => {
+    const targetCoupon = coupons.find((c) => c.id === couponId);
+    if (!targetCoupon) {
+      throw new Error('Coupon not found in your account.');
+    }
+
+    const isFirestoreOwned =
+      Boolean(user && !user.isDemo) && firestoreCoupons.some((c) => c.id === couponId);
+
+    if (isFirestoreOwned) {
+      const result = redeemMaintenanceCouponRecord({
+        coupon: targetCoupon,
+        subscription,
+        requestNote,
+      });
+      if (!result.ok) {
+        throw new Error(result.error);
+      }
+      await redeemFirestoreCoupon(couponId, {
+        redemptionMode: result.updated.redemptionMode as Exclude<
+          MaintenanceCoupon['redemptionMode'],
+          'none'
+        >,
+        requestNote: result.updated.requestNote,
+        validUntil: result.updated.validUntil || '',
+        redeemedAt: result.updated.redeemedAt || '',
+      });
+      return result.updated;
+    }
+
+    const hasActiveMaintenance =
+      determineRedemptionMode(subscription) === 'subscription_month_credit';
+
+    const res = await fetch('/api/rewards/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        couponId,
+        referralCode: clientReferralCode,
+        hasActiveMaintenance,
+        requestNote: requestNote || '',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.coupon) {
+      throw new Error(data?.error || 'Unable to redeem maintenance coupon.');
+    }
+    const redeemedCoupon = data.coupon as MaintenanceCoupon;
+    setApiCoupons((prev) => prev.map((c) => (c.id === redeemedCoupon.id ? redeemedCoupon : c)));
+    return redeemedCoupon;
   };
 
   const handleCreateBooking = async (
@@ -568,6 +683,11 @@ export default function App() {
           bookings={bookings}
           subscription={subscription}
           invoices={invoices}
+          referralCode={clientReferralCode}
+          referrals={referrals}
+          coupons={coupons}
+          onRedeemCoupon={handleRedeemCoupon}
+          onRefreshRewards={() => refreshRewards(clientReferralCode)}
           onBackToSite={() => setView('marketing')}
           onSignOut={handleSignOut}
           onConnectGoogle={handleGoogleSignIn}

@@ -5,6 +5,7 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  Gift,
   Inbox,
   LayoutDashboard,
   Lock,
@@ -28,9 +29,11 @@ import type {
   GatewayMode,
   GatewayTransaction,
   LeadStatus,
+  MaintenanceCoupon,
   OwnerPortalTab,
   PlanId,
   PreviewLead,
+  ReferralRecord,
 } from '../types';
 
 interface OwnerPortalProps {
@@ -51,10 +54,14 @@ interface OwnerOverviewResponse {
     totalClients: number;
     openLeads: number;
     totalTransactions: number;
+    pendingReferrals?: number;
+    couponsIssued?: number;
   };
   clients: AgencyClient[];
   leads: PreviewLead[];
   transactions: GatewayTransaction[];
+  referrals?: ReferralRecord[];
+  coupons?: MaintenanceCoupon[];
 }
 
 const CLIENT_STATUS_STYLES: Record<ClientBuildStatus, { label: string; color: string }> = {
@@ -340,7 +347,46 @@ export function OwnerPortal({
     });
     if (res.ok) {
       await fetchOverview(token);
-      showNotice(`Converted ${name} into an active client onboarding build.`);
+      showNotice(
+        `Converted ${name} into an active client onboarding build. Accept their build in Referrals & Rewards once approved to issue any referral coupon.`
+      );
+    }
+  };
+
+  const handleMarkReferralSignedUp = async (referralId: string, bizName: string) => {
+    if (!token) return;
+    const res = await fetch(
+      `/api/owner/referrals/${encodeURIComponent(referralId)}/mark-signed-up`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    if (res.ok) {
+      await fetchOverview(token);
+      showNotice(
+        `Marked ${bizName} as signed up. Accept their site build once finished to unlock the referrer's free month coupon.`
+      );
+    }
+  };
+
+  const handleAcceptReferralBuild = async (referralId: string, bizName: string, code: string) => {
+    if (!token) return;
+    const res = await fetch(
+      `/api/owner/referrals/${encodeURIComponent(referralId)}/accept-build`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      await fetchOverview(token);
+      showNotice(
+        `Site build accepted for ${bizName}! Issued 1-Month Free Maintenance coupon (${data?.coupon?.code || 'credited'}) to referral code ${code}.`
+      );
+    } else if (data?.error) {
+      showNotice(data.error);
     }
   };
 
@@ -555,6 +601,12 @@ export function OwnerPortal({
     { id: 'overview', label: 'Agency Overview', icon: LayoutDashboard },
     { id: 'clients', label: 'Client Builds', icon: Building2, count: overview?.summary.totalClients },
     { id: 'leads', label: 'Preview Leads', icon: Inbox, count: overview?.summary.openLeads },
+    {
+      id: 'referrals',
+      label: 'Referrals & Rewards',
+      icon: Gift,
+      count: overview?.summary.pendingReferrals ?? 0,
+    },
     { id: 'revenue', label: 'Gateway & Revenue', icon: CreditCard, count: overview?.summary.totalTransactions },
   ];
 
@@ -881,6 +933,17 @@ export function OwnerPortal({
                                   {client.trade} · {client.city} ·{' '}
                                   <span className="font-mono text-[#2563EB]">{client.domain}</span>
                                 </p>
+                                {client.referredByCode && (
+                                  <p className="text-[11px] font-mono font-semibold text-emerald-700 mt-1 inline-flex items-center gap-1">
+                                    <Gift className="w-3 h-3 shrink-0" />
+                                    <span>
+                                      Referred by {client.referredByCode} ·{' '}
+                                      {client.buildAccepted
+                                        ? 'Build Accepted (Coupon Sent)'
+                                        : 'Awaiting Build Acceptance'}
+                                    </span>
+                                  </p>
+                                )}
                                 {client.notes && (
                                   <p className="text-xs text-slate-600 mt-1">{client.notes}</p>
                                 )}
@@ -974,6 +1037,18 @@ export function OwnerPortal({
                               <p className="text-xs font-semibold text-[#2563EB] mt-1">
                                 Tier: {lead.preferredPlan}
                               </p>
+                              {lead.referralCode && (
+                                <p
+                                  data-testid={`owner-lead-referral-${lead.id}`}
+                                  className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                                >
+                                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    Referred by code{' '}
+                                    <span className="font-mono font-bold">{lead.referralCode}</span>
+                                  </span>
+                                </p>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1031,7 +1106,159 @@ export function OwnerPortal({
                   </div>
                 )}
 
-                {/* TAB 4: GATEWAY & REVENUE */}
+                {/* TAB 4: REFERRALS & FREE-MONTH REWARDS APPROVAL */}
+                {tab === 'referrals' && (
+                  <div className="space-y-6" data-testid="owner-referrals-tab">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="card-light rounded-xl p-5">
+                        <p className="text-xs font-semibold text-slate-500">Total Referred Leads</p>
+                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1">
+                          {(overview.referrals || []).length}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">Submitted with a client code</p>
+                      </div>
+                      <div className="card-light rounded-xl p-5">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Awaiting Build Acceptance
+                        </p>
+                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-amber-600 mt-1">
+                          {(overview.referrals || []).filter((r) => !r.couponIssued).length}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Coupon locked until signed up &amp; accepted
+                        </p>
+                      </div>
+                      <div className="card-light rounded-xl p-5">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Free-Month Coupons Issued
+                        </p>
+                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-emerald-700 mt-1">
+                          {(overview.coupons || []).length}
+                        </p>
+                        <p className="text-xs text-emerald-700 font-medium mt-1">
+                          {(overview.coupons || []).filter((c) => c.status === 'redeemed').length}{' '}
+                          redeemed by clients
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="card-light rounded-2xl overflow-hidden">
+                      <div className="px-5 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h2 className="font-display font-bold text-base text-[#070B14]">
+                            Referral Qualification &amp; Build Acceptance Queue
+                          </h2>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            A client only receives their 1-Month Free Maintenance coupon after their
+                            referred customer signs up AND you accept their site build below.
+                          </p>
+                        </div>
+                      </div>
+
+                      {(overview.referrals || []).length === 0 ? (
+                        <div className="p-8 text-center text-sm text-slate-500">
+                          No referral-coded quotes submitted yet.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[#DCE4F0]">
+                          {(overview.referrals || []).map((ref) => (
+                            <div
+                              key={ref.id}
+                              data-testid={`owner-referral-row-${ref.id}`}
+                              className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                            >
+                              <div className="space-y-1.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="font-display font-bold text-base text-[#070B14]">
+                                    {ref.referredBusinessName}
+                                  </h3>
+                                  <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono text-[11px] font-bold text-[#1D4ED8]">
+                                    Code: {ref.referralCode}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                                      ref.status === 'build_accepted'
+                                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                                        : ref.status === 'signed_up'
+                                        ? 'bg-amber-50 border border-amber-200 text-amber-800'
+                                        : 'bg-slate-100 border border-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    {ref.status === 'build_accepted'
+                                      ? 'Build Accepted · Coupon Issued'
+                                      : ref.status === 'signed_up'
+                                      ? 'Signed Up · Awaiting Build Acceptance'
+                                      : 'Quote Submitted · Awaiting Signup'}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600">
+                                  Contact: {ref.referredContact || 'On file'} · Submitted{' '}
+                                  {ref.createdAt}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
+                                  <span className="text-emerald-700">✓ 1. Quote w/ Code</span>
+                                  <span
+                                    className={
+                                      ref.signedUp ? 'text-emerald-700' : 'text-slate-400'
+                                    }
+                                  >
+                                    {ref.signedUp ? '✓' : '○'} 2. Customer Signed Up
+                                  </span>
+                                  <span
+                                    className={
+                                      ref.buildAccepted ? 'text-emerald-700' : 'text-slate-400'
+                                    }
+                                  >
+                                    {ref.buildAccepted ? '✓' : '○'} 3. Site Build Accepted
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {!ref.signedUp && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleMarkReferralSignedUp(ref.id, ref.referredBusinessName)
+                                    }
+                                    className="px-3.5 py-2 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-xs transition-colors"
+                                  >
+                                    Mark Signed Up
+                                  </button>
+                                )}
+                                {ref.signedUp && !ref.couponIssued && (
+                                  <button
+                                    type="button"
+                                    data-testid={`owner-accept-build-${ref.id}`}
+                                    onClick={() =>
+                                      handleAcceptReferralBuild(
+                                        ref.id,
+                                        ref.referredBusinessName,
+                                        ref.referralCode
+                                      )
+                                    }
+                                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Accept Build &amp; Grant Free Month</span>
+                                  </button>
+                                )}
+                                {ref.couponIssued && (
+                                  <span className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5">
+                                    <Gift className="w-3.5 h-3.5" />
+                                    <span>1-Month Coupon Applied</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 5: GATEWAY & REVENUE */}
                 {tab === 'revenue' && (
                   <div className="space-y-5">
                     <div className="card-featured-light rounded-2xl overflow-hidden">
