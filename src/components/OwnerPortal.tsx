@@ -1,47 +1,62 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowUpRight,
+  ArrowRight,
   Building2,
   CheckCircle2,
+  Copy,
   CreditCard,
   Download,
-  FileText,
+  ExternalLink,
+  FileSignature,
   FolderUp,
   Gift,
+  Globe,
   Inbox,
   LayoutDashboard,
   Lock,
   LogOut,
-  Menu,
+  Mail,
+  MessageSquare,
   Plus,
+  RefreshCw,
+  Send,
+  Settings2,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {
   BUSINESS_TYPE_OPTIONS,
+  MAINTENANCE_MONTHLY_RATE,
   PACKAGE_ADDONS,
-  formatAddonSummary,
+  PACKAGE_ADDONS_MAP,
+  PLANS,
+  calculateCheckoutTotals,
   formatCurrency,
 } from '../lib/pricing';
 import {
   DELIVERABLE_CATEGORIES,
-  DELIVERABLE_CATEGORY_MAP,
   MAX_DELIVERABLE_BYTES,
   formatFileSize,
+  getDeliverableCategoryLabel,
   isPreviewableImageMime,
 } from '../lib/deliverables';
+import { BusinessSiteWorkspace } from './BusinessSiteWorkspace';
 import type {
   AddonId,
   AgencyClient,
   ClientBuildStatus,
   ClientDeliverable,
+  ClientSiteContent,
   DeliverableCategory,
+  DigitalContract,
+  DirectMessage,
+  EmailAutomationRule,
   GatewayMode,
   GatewayTransaction,
-  LeadStatus,
   MaintenanceCoupon,
   OwnerPortalTab,
   PlanId,
@@ -49,17 +64,10 @@ import type {
   ReferralRecord,
 } from '../types';
 
-interface OwnerPortalProps {
-  token: string | null;
-  ownerUsername: string | null;
-  onAuthenticated: (token: string, username: string) => void;
-  onLogout: () => void;
-  onBackToSite: () => void;
-}
-
-interface OwnerOverviewResponse {
+interface OwnerOverviewPayload {
   owner: { username: string; role: 'owner' };
   gatewayMode: GatewayMode;
+  emailProviderConfigured: boolean;
   summary: {
     totalMrr: number;
     totalSetupRevenue: number;
@@ -67,105 +75,133 @@ interface OwnerOverviewResponse {
     totalClients: number;
     openLeads: number;
     totalTransactions: number;
-    pendingReferrals?: number;
-    couponsIssued?: number;
-    totalDeliverables?: number;
+    pendingReferrals: number;
+    couponsIssued: number;
+    totalDeliverables: number;
+    signedContracts: number;
+    totalMessages: number;
   };
   clients: AgencyClient[];
   leads: PreviewLead[];
   transactions: GatewayTransaction[];
-  referrals?: ReferralRecord[];
-  coupons?: MaintenanceCoupon[];
-  deliverables?: ClientDeliverable[];
+  referrals: ReferralRecord[];
+  coupons: MaintenanceCoupon[];
+  deliverables: ClientDeliverable[];
+  automations: EmailAutomationRule[];
+  contracts: DigitalContract[];
+  messages: DirectMessage[];
+  siteContents: Record<string, ClientSiteContent>;
 }
 
-const CLIENT_STATUS_STYLES: Record<ClientBuildStatus, { label: string; color: string }> = {
-  onboarding: { label: 'Onboarding', color: 'text-amber-700' },
-  building: { label: 'Building Engine', color: 'text-blue-700' },
-  live: { label: 'Live Production', color: 'text-emerald-700' },
-  paused: { label: 'Paused', color: 'text-slate-500' },
+interface OwnerPortalProps {
+  token: string | null;
+  ownerUsername: string | null;
+  onAuthenticated: (token: string, username: string) => void;
+  onLogout: () => void;
+  onExitToSite: () => void;
+}
+
+const LEAD_STATUS_META: Record<string, { label: string; className: string }> = {
+  new: { label: 'New Inquiry', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+  preview_sent: { label: 'Quote Sent', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  quote_sent: { label: 'Proposal Sent', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  proposal_accepted: {
+    label: 'Proposal Accepted',
+    className: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  },
+  contract_sent: {
+    label: '12-Mo Contract Sent',
+    className: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  contract_signed: {
+    label: 'Contract Signed',
+    className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  converted: { label: 'Active Business', className: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  archived: { label: 'Archived', className: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
-const LEAD_STATUS_STYLES: Record<LeadStatus, { label: string; color: string }> = {
-  new: { label: 'New Inquiry', color: 'text-amber-700' },
-  preview_sent: { label: 'Preview Sent', color: 'text-blue-700' },
-  converted: { label: 'Converted', color: 'text-emerald-700' },
-  archived: { label: 'Archived', color: 'text-slate-500' },
-};
-
-export function OwnerPortal({
+export const OwnerPortal: React.FC<OwnerPortalProps> = ({
   token,
   ownerUsername,
   onAuthenticated,
   onLogout,
-  onBackToSite,
-}: OwnerPortalProps) {
+  onExitToSite,
+}) => {
+  // Auth gate state
   const [statusLoading, setStatusLoading] = useState(true);
   const [configured, setConfigured] = useState(false);
-  const [authSource, setAuthSource] = useState<'env' | 'claimed' | 'unclaimed'>('unclaimed');
-
-  // Login / First-run setup form state
-  const [usernameInput, setUsernameInput] = useState('');
+  const [usernameInput, setUsernameInput] = useState('MarleyA');
   const [passwordInput, setPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
-  // Authenticated portal state
-  const [tab, setTab] = useState<OwnerPortalTab>('overview');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [overview, setOverview] = useState<OwnerOverviewResponse | null>(null);
+  // Portal workspace state
+  const [activeTab, setActiveTab] = useState<OwnerPortalTab>('overview');
+  const [overview, setOverview] = useState<OwnerOverviewPayload | null>(null);
   const [loadingData, setLoadingData] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [leadNotesDraft, setLeadNotesDraft] = useState<Record<string, string>>({});
+  const [actionBanner, setActionBanner] = useState<string | null>(null);
 
-  // Add client modal state
-  const [addClientOpen, setAddClientOpen] = useState(false);
+  // Selected individual Business Site Workspace (null = list view)
+  const [activeBusinessId, setActiveBusinessId] = useState<string | null>(null);
+
+  // Add Business modal state
+  const [showAddClient, setShowAddClient] = useState(false);
   const [cliBiz, setCliBiz] = useState('');
+  const [cliContactName, setCliContactName] = useState('');
+  const [cliEmail, setCliEmail] = useState('');
+  const [cliPhone, setCliPhone] = useState('');
   const [cliTrade, setCliTrade] = useState(BUSINESS_TYPE_OPTIONS[0]);
   const [cliCity, setCliCity] = useState('');
   const [cliDomain, setCliDomain] = useState('');
   const [cliPlan, setCliPlan] = useState<PlanId>('growth_plan');
   const [cliAddons, setCliAddons] = useState<AddonId[]>([]);
-  const [cliContact, setCliContact] = useState('');
   const [cliNotes, setCliNotes] = useState('');
   const [cliError, setCliError] = useState<string | null>(null);
 
-  // Deliverable upload state
-  const [uploadClientId, setUploadClientId] = useState('cli_apex_demo');
+  // Leads, Quoting & Auto-Emailers state
+  const [showAutomationsPanel, setShowAutomationsPanel] = useState(false);
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [quotePlanId, setQuotePlanId] = useState<PlanId>('growth_plan');
+  const [quoteSetupInput, setQuoteSetupInput] = useState('150');
+  const [quoteMonthlyInput, setQuoteMonthlyInput] = useState('149');
+  const [quoteAddons, setQuoteAddons] = useState<AddonId[]>([]);
+  const [quoteNotesInput, setQuoteNotesInput] = useState('');
+  const [sendingQuote, setSendingQuote] = useState(false);
+  const [commSubject, setCommSubject] = useState('');
+  const [commBody, setCommBody] = useState('');
+  const [sendingComm, setSendingComm] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleSubjectDraft, setRuleSubjectDraft] = useState('');
+  const [ruleBodyDraft, setRuleBodyDraft] = useState('');
+
+  // Direct Messages central tab state
+  const [selectedThreadClientId, setSelectedThreadClientId] = useState<string>('cli_skiptheshop');
+  const [directReplyText, setDirectReplyText] = useState('');
+  const [sendingDirectReply, setSendingDirectReply] = useState(false);
+
+  // Quick Deliverables upload tab state
+  const [uploadClientId, setUploadClientId] = useState<string>('cli_skiptheshop');
   const [uploadCategory, setUploadCategory] = useState<DeliverableCategory>('business_cards');
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadNotes, setUploadNotes] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadingDeliverable, setUploadingDeliverable] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadFileInputKey, setUploadFileInputKey] = useState(0);
-  const [deliverablesClientFilter, setDeliverablesClientFilter] = useState<string>('all');
-
-  const toggleCliAddon = (id: AddonId) => {
-    setCliAddons((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const showNotice = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 4500);
-  };
+  const [deliverableFilterClient, setDeliverableFilterClient] = useState<string>('all');
 
   useEffect(() => {
     fetch('/api/owner/status')
-      .then((r) => r.json())
+      .then((res) => res.json())
       .then((data) => {
         setConfigured(Boolean(data?.configured));
-        setAuthSource(data?.source || 'unclaimed');
         if (data?.usernameHint && !usernameInput) {
           setUsernameInput(data.usernameHint);
         }
       })
-      .catch(() => {
-        setConfigured(false);
-      })
+      .catch(() => setConfigured(false))
       .finally(() => setStatusLoading(false));
   }, []);
 
@@ -182,6 +218,15 @@ export function OwnerPortal({
       const data = await res.json();
       if (res.ok) {
         setOverview(data);
+        if (data.clients?.length && !data.clients.some((c: AgencyClient) => c.id === uploadClientId)) {
+          setUploadClientId(data.clients[0].id);
+        }
+        if (
+          data.clients?.length &&
+          !data.clients.some((c: AgencyClient) => c.id === selectedThreadClientId)
+        ) {
+          setSelectedThreadClientId(data.clients[0].id);
+        }
       }
     } finally {
       setLoadingData(false);
@@ -195,6 +240,36 @@ export function OwnerPortal({
       setOverview(null);
     }
   }, [token]);
+
+  const selectedLead = useMemo(
+    () => overview?.leads.find((l) => l.id === selectedLeadId) || overview?.leads[0] || null,
+    [overview?.leads, selectedLeadId]
+  );
+
+  useEffect(() => {
+    if (selectedLead) {
+      const pId: PlanId =
+        selectedLead.planId ||
+        (selectedLead.preferredPlan.toLowerCase().includes('outright')
+          ? 'outright_build'
+          : 'growth_plan');
+      setQuotePlanId(pId);
+      setQuoteSetupInput(String(selectedLead.quotedSetup ?? selectedLead.estimatedSetup ?? 150));
+      setQuoteMonthlyInput(
+        String(
+          selectedLead.quotedMonthly ??
+            selectedLead.estimatedMonthly ??
+            (pId === 'growth_plan' ? 149 : MAINTENANCE_MONTHLY_RATE)
+        )
+      );
+      setQuoteAddons(selectedLead.selectedAddons || []);
+      setQuoteNotesInput(selectedLead.quoteNotes || '');
+    }
+  }, [selectedLead?.id]);
+
+  const showNotice = (msg: string) => {
+    setActionBanner(msg);
+  };
 
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,10 +291,7 @@ export function OwnerPortal({
       const res = await fetch('/api/owner/bootstrap', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: usernameInput.trim(),
-          password: passwordInput,
-        }),
+        body: JSON.stringify({ username: usernameInput.trim(), password: passwordInput }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -227,12 +299,11 @@ export function OwnerPortal({
         return;
       }
       setConfigured(true);
-      setAuthSource('claimed');
       setPasswordInput('');
       setConfirmPasswordInput('');
       onAuthenticated(data.token, data.owner.username);
     } catch {
-      setAuthError('Unable to connect to the authentication server.');
+      setAuthError('Unable to connect to authentication server.');
     } finally {
       setAuthBusy(false);
     }
@@ -242,7 +313,7 @@ export function OwnerPortal({
     e.preventDefault();
     setAuthError(null);
     if (!usernameInput.trim() || !passwordInput) {
-      setAuthError('Enter both your username and password.');
+      setAuthError('Enter both username and password.');
       return;
     }
     setAuthBusy(true);
@@ -250,10 +321,7 @@ export function OwnerPortal({
       const res = await fetch('/api/owner/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: usernameInput.trim(),
-          password: passwordInput,
-        }),
+        body: JSON.stringify({ username: usernameInput.trim(), password: passwordInput }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -263,7 +331,7 @@ export function OwnerPortal({
       setPasswordInput('');
       onAuthenticated(data.token, data.owner.username);
     } catch {
-      setAuthError('Unable to reach the authentication server.');
+      setAuthError('Unable to reach authentication server.');
     } finally {
       setAuthBusy(false);
     }
@@ -295,35 +363,41 @@ export function OwnerPortal({
       },
       body: JSON.stringify({
         businessName: cliBiz.trim(),
+        contactName: cliContactName.trim(),
+        email: cliEmail.trim(),
+        phoneNumber: cliPhone.trim(),
         trade: cliTrade,
         city: cliCity.trim(),
         domain: cliDomain.trim(),
         planId: cliPlan,
-        priorityTurnaround: cliAddons.includes('priority_turnaround'),
         selectedAddons: cliAddons,
-        contact: cliContact.trim(),
+        contact: cliPhone.trim() || cliEmail.trim(),
         notes: cliNotes.trim(),
       }),
     });
     const data = await res.json();
     if (!res.ok) {
-      setCliError(data.error || 'Could not create client record.');
+      setCliError(data.error || 'Could not create business.');
       return;
     }
-    setAddClientOpen(false);
+    setShowAddClient(false);
     setCliBiz('');
+    setCliContactName('');
+    setCliEmail('');
+    setCliPhone('');
     setCliCity('');
     setCliDomain('');
     setCliAddons([]);
-    setCliContact('');
     setCliNotes('');
     await fetchOverview(token);
-    showNotice(`Added ${data.client.businessName} to your client build roster.`);
+    setActiveTab('clients');
+    setActiveBusinessId(data.client.id);
+    showNotice(`Created business portal for ${data.client.businessName} (${data.client.referralCode}).`);
   };
 
   const handleUpdateClientStatus = async (id: string, status: ClientBuildStatus) => {
     if (!token) return;
-    const res = await fetch(`/api/owner/clients/${encodeURIComponent(id)}`, {
+    const res = await fetch(`/api/owner/clients/${id}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -333,86 +407,195 @@ export function OwnerPortal({
     });
     if (res.ok) {
       await fetchOverview(token);
-      showNotice(`Client status updated to ${CLIENT_STATUS_STYLES[status].label}.`);
+      showNotice(`Updated business status to ${status}.`);
     }
   };
 
-  const handleDeleteClient = async (id: string, name: string) => {
+  const handleDeleteClient = async (id: string) => {
     if (!token) return;
-    const res = await fetch(`/api/owner/clients/${encodeURIComponent(id)}`, {
+    const res = await fetch(`/api/owner/clients/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.ok) {
-      await fetchOverview(token);
-      showNotice(`Removed ${name} from the roster.`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showNotice(data.error || 'Cannot delete this business.');
+      return;
     }
+    if (activeBusinessId === id) setActiveBusinessId(null);
+    await fetchOverview(token);
+    showNotice('Business removed from Owner Portal.');
   };
 
-  const handleUpdateLead = async (id: string, status: LeadStatus, ownerNotes: string) => {
+  const handleToggleAutomation = async (rule: EmailAutomationRule) => {
     if (!token) return;
-    const res = await fetch(`/api/owner/leads/${encodeURIComponent(id)}`, {
+    const res = await fetch(`/api/owner/automations/${rule.id}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ status, ownerNotes }),
+      body: JSON.stringify({ enabled: !rule.enabled }),
     });
     if (res.ok) {
       await fetchOverview(token);
-      showNotice('Preview inquiry updated.');
+      showNotice(`${rule.name} ${!rule.enabled ? 'enabled' : 'paused'}.`);
     }
   };
 
-  const handleConvertLead = async (id: string, name: string) => {
+  const handleSaveAutomationTemplate = async (ruleId: string) => {
     if (!token) return;
-    const res = await fetch(`/api/owner/leads/${encodeURIComponent(id)}/convert`, {
+    const res = await fetch(`/api/owner/automations/${ruleId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        subjectTemplate: ruleSubjectDraft,
+        bodyTemplate: ruleBodyDraft,
+      }),
+    });
+    if (res.ok) {
+      setEditingRuleId(null);
+      await fetchOverview(token);
+      showNotice('Saved auto-emailer template.');
+    }
+  };
+
+  const handleSendProposalQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !selectedLead) return;
+    setSendingQuote(true);
+    try {
+      const res = await fetch(`/api/owner/leads/${selectedLead.id}/send-quote`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          planId: quotePlanId,
+          quotedSetup: Number(quoteSetupInput) || 0,
+          quotedMonthly: Number(quoteMonthlyInput) || 0,
+          selectedAddons: quoteAddons,
+          quoteNotes: quoteNotesInput,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        await fetchOverview(token);
+        showNotice(`Proposal & quote sent for ${selectedLead.businessName}! Proposal link is ready to share.`);
+      } else {
+        showNotice(data.error || 'Could not send proposal.');
+      }
+    } finally {
+      setSendingQuote(false);
+    }
+  };
+
+  const handleSendLeadCommunication = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !selectedLead || !commSubject.trim() || !commBody.trim()) return;
+    setSendingComm(true);
+    try {
+      const res = await fetch(`/api/owner/leads/${selectedLead.id}/communicate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          subject: commSubject.trim(),
+          body: commBody.trim(),
+        }),
+      });
+      if (res.ok) {
+        setCommSubject('');
+        setCommBody('');
+        await fetchOverview(token);
+        showNotice(`Logged & dispatched email update to ${selectedLead.businessName}.`);
+      }
+    } finally {
+      setSendingComm(false);
+    }
+  };
+
+  const handleSendTwelveMonthContract = async (leadId: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/owner/leads/${leadId}/send-contract`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
       await fetchOverview(token);
+      showNotice('Automated 12-Month Digital Contract generated & sent for e-signature!');
+    }
+  };
+
+  const handleConvertLeadToClient = async (leadId: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/owner/leads/${leadId}/convert`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (res.ok) {
+      await fetchOverview(token);
+      setActiveTab('clients');
+      setActiveBusinessId(data.client.id);
       showNotice(
-        `Converted ${name} into an active client onboarding build. Accept their build in Referrals & Rewards once approved to issue any referral coupon.`
+        `Accepted ${data.client.businessName} and opened their dedicated Business Portal & Site CMS!`
       );
     }
   };
 
-  const handleMarkReferralSignedUp = async (referralId: string, bizName: string) => {
-    if (!token) return;
-    const res = await fetch(
-      `/api/owner/referrals/${encodeURIComponent(referralId)}/mark-signed-up`,
-      {
+  const handleSendCentralDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !selectedThreadClientId || !directReplyText.trim()) return;
+    setSendingDirectReply(true);
+    try {
+      const res = await fetch('/api/owner/messages', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          clientId: selectedThreadClientId,
+          body: directReplyText.trim(),
+        }),
+      });
+      if (res.ok) {
+        setDirectReplyText('');
+        await fetchOverview(token);
       }
-    );
-    if (res.ok) {
-      await fetchOverview(token);
-      showNotice(
-        `Marked ${bizName} as signed up. Accept their site build once finished to unlock the referrer's free month coupon.`
-      );
+    } finally {
+      setSendingDirectReply(false);
     }
   };
 
-  const handleAcceptReferralBuild = async (referralId: string, bizName: string, code: string) => {
+  const handleCentralAcceptAction = async (
+    clientId: string,
+    action: 'accept_customer' | 'accept_build'
+  ) => {
     if (!token) return;
-    const res = await fetch(
-      `/api/owner/referrals/${encodeURIComponent(referralId)}/accept-build`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }
-    );
-    const data = await res.json().catch(() => ({}));
+    const res = await fetch(`/api/owner/clients/${clientId}/accept`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json();
     if (res.ok) {
       await fetchOverview(token);
       showNotice(
-        `Site build accepted for ${bizName}! Issued 1-Month Free Maintenance coupon (${data?.coupon?.code || 'credited'}) to referral code ${code}.`
+        action === 'accept_build'
+          ? `Site build accepted & launched LIVE for ${data.client.businessName}!`
+          : `Customer accepted for ${data.client.businessName}!`
       );
-    } else if (data?.error) {
-      showNotice(data.error);
     }
   };
 
@@ -421,31 +604,29 @@ export function OwnerPortal({
     setUploadError(null);
     if (!token) return;
     if (!uploadClientId) {
-      setUploadError('Select which client account should receive this file.');
+      setUploadError('Select a business account first.');
       return;
     }
     if (uploadTitle.trim().length < 2) {
-      setUploadError('Enter a clear product title (at least 2 characters).');
+      setUploadError('Enter a product title.');
       return;
     }
     if (!uploadFile) {
-      setUploadError('Choose a file to upload (PNG, JPG, WEBP, SVG, PDF, or ZIP).');
+      setUploadError('Choose a file to upload.');
       return;
     }
     if (uploadFile.size > MAX_DELIVERABLE_BYTES) {
-      setUploadError('File exceeds the 5 MB upload limit.');
+      setUploadError('File exceeds 5 MB limit.');
       return;
     }
-
-    setUploadBusy(true);
+    setUploadingDeliverable(true);
     try {
       const fileBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Could not read the selected file.'));
+        reader.onerror = () => reject(new Error('Could not read file.'));
         reader.readAsDataURL(uploadFile);
       });
-
       const res = await fetch('/api/owner/deliverables', {
         method: 'POST',
         headers: {
@@ -456,242 +637,190 @@ export function OwnerPortal({
           clientId: uploadClientId,
           title: uploadTitle.trim(),
           category: uploadCategory,
-          fileName: uploadFile.name,
           notes: uploadNotes.trim(),
+          fileName: uploadFile.name,
           fileBase64,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
-        setUploadError(data?.error || 'Could not upload file to client account.');
+        setUploadError(data.error || 'Upload failed.');
         return;
       }
-
       setUploadTitle('');
       setUploadNotes('');
       setUploadFile(null);
-      setUploadFileInputKey((k) => k + 1);
       await fetchOverview(token);
-      showNotice(
-        `Uploaded "${data.deliverable.title}" directly to ${data.deliverable.clientName}'s My Account → My Files & Products vault.`
-      );
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Upload failed.');
+      showNotice(`Uploaded "${data.deliverable.title}" to ${data.deliverable.clientName}'s My Account vault.`);
+    } catch {
+      setUploadError('Upload failed.');
     } finally {
-      setUploadBusy(false);
+      setUploadingDeliverable(false);
     }
   };
 
-  const handleDeleteDeliverable = async (id: string, title: string) => {
+  const handleDeleteDeliverable = async (id: string) => {
     if (!token) return;
-    const res = await fetch(`/api/owner/deliverables/${encodeURIComponent(id)}`, {
+    const res = await fetch(`/api/owner/deliverables/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
       await fetchOverview(token);
-      showNotice(`Removed "${title}" from client deliverables.`);
+      showNotice('Removed deliverable file.');
     }
   };
 
-  // UNAUTHENTICATED GATE: First-Run Setup OR Standard Owner Sign-In
+  const handleMarkReferralSignedUp = async (id: string, bizName: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/owner/referrals/${id}/mark-signed-up`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      await fetchOverview(token);
+      showNotice(
+        `Marked ${bizName} as signed up. Accept their site build once completed to issue the 50%-off maintenance coupon.`
+      );
+    }
+  };
+
+  const handleAcceptReferralBuild = async (id: string, bizName: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/owner/referrals/${id}/accept-build`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (res.ok) {
+      await fetchOverview(token);
+      showNotice(
+        `Accepted build for ${bizName}! Issued 50%-off maintenance coupon ${data.coupon?.code || ''} ($25 instead of $50/mo).`
+      );
+    } else {
+      showNotice(data.error || 'Could not accept referral build.');
+    }
+  };
+
+  const copyProposalLink = (proposalToken: string) => {
+    const url = `${window.location.origin}/#proposal/${proposalToken}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedUrl(proposalToken);
+    setTimeout(() => setCopiedUrl(null), 2200);
+  };
+
+  // --- AUTH GATE VIEW ---
   if (!token) {
     return (
-      <div className="min-h-screen bg-dark-grid flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-[#DCE4F0] shadow-2xl rounded-2xl overflow-hidden text-[#070B14]">
-          <div className="bg-[#070B14] px-6 py-5 flex items-center justify-between gap-4 border-b border-[#1E293B]">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="font-display font-extrabold text-sm sm:text-base tracking-tight text-white truncate">
-                  Aubain Design <span className="text-[#38BDF8]">and Digital</span>
+      <div className="min-h-screen bg-[#070B14] text-white flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-3xl bg-slate-950 border border-slate-800 shadow-2xl overflow-hidden">
+          <div className="p-7 border-b border-slate-800 flex items-center justify-between">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                  Aubain Design and Digital
                 </p>
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#0F172A] border border-[#1E293B] text-[#38BDF8] shrink-0">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
                   /#owner
                 </span>
               </div>
-              <h1 className="font-display font-extrabold text-2xl text-white mt-1.5 flex items-center gap-2">
-                <Lock className="w-4 h-4 text-[#38BDF8] shrink-0" />
-                <span>
-                  {statusLoading
-                    ? 'Checking Owner Portal...'
-                    : configured
-                    ? 'Owner Portal Sign In'
-                    : 'Claim Owner Portal'}
-                </span>
+              <h1 className="text-xl font-extrabold">
+                {statusLoading
+                  ? 'Checking Owner Portal...'
+                  : configured
+                  ? 'Owner Portal Sign In'
+                  : 'Claim Owner Portal'}
               </h1>
             </div>
             <img
-              src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
+              src="/assets/add-gaming-logo.png"
               alt="Aubain Design and Digital 3D logo"
-              referrerPolicy="no-referrer"
-              className="w-14 h-14 rounded-2xl object-cover ring-1 ring-[#38BDF8]/50 bg-[#070B14] shrink-0"
+              className="w-11 h-11 rounded-xl bg-slate-900 p-1 border border-slate-800 object-contain"
             />
           </div>
 
-          <div className="p-6 space-y-5">
+          <div className="p-7 space-y-5">
             {statusLoading ? (
-              <div className="py-8 text-center text-sm text-slate-500">
-                Verifying server credentials...
-              </div>
-            ) : !configured ? (
-              <form onSubmit={handleBootstrap} noValidate className="space-y-4">
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Standalone private owner site (<span className="font-mono font-semibold text-[#070B14]">/#owner</span>).
-                  Set your owner username and password below for first-run access, or configure{' '}
-                  <span className="font-mono">OWNER_PORTAL_USERNAME</span> and{' '}
-                  <span className="font-mono">OWNER_PORTAL_PASSWORD</span> in server secrets.
-                </p>
-
-                {authError && (
-                  <div
-                    role="alert"
-                    className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium"
-                  >
-                    {authError}
-                  </div>
-                )}
-
-                <div>
-                  <label
-                    htmlFor="owner-setup-username"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Owner Username *
-                  </label>
-                  <input
-                    id="owner-setup-username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={usernameInput}
-                    onChange={(e) => setUsernameInput(e.target.value)}
-                    placeholder="MarleyA"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="owner-setup-password"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Owner Password *
-                  </label>
-                  <input
-                    id="owner-setup-password"
-                    type="password"
-                    required
-                    autoComplete="new-password"
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Minimum 8 characters"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="owner-setup-confirm"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Confirm Password *
-                  </label>
-                  <input
-                    id="owner-setup-confirm"
-                    type="password"
-                    required
-                    autoComplete="new-password"
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    placeholder="Re-enter owner password"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={authBusy}
-                  className="w-full py-3 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors"
-                >
-                  {authBusy ? 'Securing Owner Portal...' : 'Claim Credentials & Enter Portal'}
-                </button>
-              </form>
+              <p className="text-sm text-slate-400 text-center py-6">Verifying server credentials...</p>
             ) : (
-              <form onSubmit={handleLogin} noValidate className="space-y-4">
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Sign in with your Aubain Design and Digital owner credentials to manage client builds,
-                  inbound preview leads, and subscription revenue.
-                </p>
-
-                {authError && (
-                  <div
-                    role="alert"
-                    className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium"
-                  >
-                    {authError}
-                  </div>
+              <form onSubmit={configured ? handleLogin : handleBootstrap} className="space-y-4">
+                {!configured && (
+                  <p className="text-xs text-sky-200 bg-sky-950/60 border border-sky-800/70 rounded-xl p-3.5 leading-relaxed">
+                    First-run Owner Portal setup: claim your private username &amp; password below to
+                    lock this portal.
+                  </p>
                 )}
-
+                {authError && (
+                  <p className="text-xs font-semibold text-red-300 bg-red-950/70 border border-red-800 rounded-xl px-3.5 py-2.5">
+                    {authError}
+                  </p>
+                )}
                 <div>
-                  <label
-                    htmlFor="owner-login-username"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Username *
-                  </label>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">Username</label>
                   <input
-                    id="owner-login-username"
                     type="text"
-                    required
-                    autoComplete="username"
+                    name="username"
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
                     placeholder="MarleyA"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    autoComplete="username"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
-
                 <div>
-                  <label
-                    htmlFor="owner-login-password"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Password *
-                  </label>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">Password</label>
                   <input
-                    id="owner-login-password"
                     type="password"
-                    required
-                    autoComplete="current-password"
+                    name="password"
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Enter owner password"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    placeholder="••••••••••••"
+                    autoComplete={configured ? 'current-password' : 'new-password'}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
-
+                {!configured && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                      Confirm Password
+                    </label>
+                    <input
+                      type="password"
+                      name="confirmPassword"
+                      value={confirmPasswordInput}
+                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                      placeholder="Re-enter password"
+                      autoComplete="new-password"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
+                )}
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="w-full py-3 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors"
+                  className="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {authBusy ? 'Verifying...' : 'Sign In to Owner Portal'}
+                  {authBusy
+                    ? 'Verifying...'
+                    : configured
+                    ? 'Unlock Owner Portal'
+                    : 'Claim & Unlock Owner Portal'}
                 </button>
               </form>
             )}
 
-            <div className="pt-4 border-t border-[#DCE4F0] flex items-center justify-between text-xs text-slate-500">
+            <div className="pt-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
               <button
                 type="button"
-                onClick={onBackToSite}
-                className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-[#070B14]"
+                onClick={onExitToSite}
+                className="inline-flex items-center gap-1.5 hover:text-white cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Website</span>
+                Back to Website
               </button>
-              <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{authSource === 'env' ? 'Env Secret Active' : 'Server Verified'}</span>
+              <span className="inline-flex items-center gap-1 text-emerald-400">
+                <Lock className="w-3 h-3" />
+                Server Verified
               </span>
             </div>
           </div>
@@ -700,1226 +829,1608 @@ export function OwnerPortal({
     );
   }
 
-  // AUTHENTICATED OWNER PORTAL WORKSPACE
-  const navItems: { id: OwnerPortalTab; label: string; icon: typeof LayoutDashboard; count?: number }[] = [
+  // --- AUTHENTICATED OWNER PORTAL ---
+  const clients = overview?.clients || [];
+  const leads = overview?.leads || [];
+  const transactions = overview?.transactions || [];
+  const referrals = overview?.referrals || [];
+  const coupons = overview?.coupons || [];
+  const deliverables = overview?.deliverables || [];
+  const automations = overview?.automations || [];
+  const contracts = overview?.contracts || [];
+  const allMessages = overview?.messages || [];
+  const siteContents = overview?.siteContents || {};
+
+  const activeBusiness = activeBusinessId
+    ? clients.find((c) => c.id === activeBusinessId) || null
+    : null;
+
+  const filteredDeliverables =
+    deliverableFilterClient === 'all'
+      ? deliverables
+      : deliverables.filter((d) => d.clientId === deliverableFilterClient);
+
+  const selectedThreadClient =
+    clients.find((c) => c.id === selectedThreadClientId) || clients[0] || null;
+  const selectedThreadMessages = selectedThreadClient
+    ? allMessages.filter(
+        (m) =>
+          m.clientId === selectedThreadClient.id ||
+          (selectedThreadClient.referralCode && m.referralCode === selectedThreadClient.referralCode)
+      )
+    : [];
+
+  const navItems: Array<{
+    id: OwnerPortalTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
     { id: 'overview', label: 'Agency Overview', icon: LayoutDashboard },
-    { id: 'clients', label: 'Client Builds', icon: Building2, count: overview?.summary.totalClients },
-    {
-      id: 'deliverables',
-      label: 'Client Files & Uploads',
-      icon: FolderUp,
-      count: overview?.summary.totalDeliverables ?? (overview?.deliverables || []).length,
-    },
-    { id: 'leads', label: 'Preview Leads', icon: Inbox, count: overview?.summary.openLeads },
-    {
-      id: 'referrals',
-      label: 'Referrals & Rewards',
-      icon: Gift,
-      count: overview?.summary.pendingReferrals ?? 0,
-    },
-    { id: 'revenue', label: 'Gateway & Revenue', icon: CreditCard, count: overview?.summary.totalTransactions },
+    { id: 'clients', label: 'Businesses & Sites', icon: Building2, badge: clients.length },
+    { id: 'leads', label: 'Quotes & Auto-Emailers', icon: Inbox, badge: leads.length },
+    { id: 'messages', label: 'Direct Line & Approvals', icon: MessageSquare, badge: allMessages.length },
+    { id: 'deliverables', label: 'Client Files & Uploads', icon: FolderUp, badge: deliverables.length },
+    { id: 'referrals', label: 'Referrals (50% Off)', icon: Gift, badge: referrals.length },
+    { id: 'revenue', label: 'Gateway & Revenue', icon: CreditCard, badge: transactions.length },
   ];
 
-  const activeLabel = navItems.find((n) => n.id === tab)?.label || 'Agency Overview';
+  const pageTitleMap: Record<OwnerPortalTab, string> = {
+    overview: 'Agency Overview',
+    clients: activeBusiness ? `${activeBusiness.businessName} · Site Portal` : 'Businesses & Site Portals',
+    leads: 'Quote System & Auto-Emailers',
+    messages: 'Direct Communication Line & Approvals',
+    deliverables: 'Client Files & Uploads',
+    referrals: 'Referrals & 50%-Off Rewards',
+    revenue: 'Gateway & Revenue',
+  };
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] text-[#070B14] flex overflow-x-hidden">
-      {sidebarOpen && (
-        <div
-          aria-hidden="true"
-          onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
-        />
-      )}
-
-      {/* Dark Obsidian Sidebar */}
-      <aside
-        aria-label="Owner Portal Navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#070B14] text-white border-r border-[#1E293B] flex flex-col justify-between transition-transform lg:static lg:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <div>
-          <div className="h-20 px-4 border-b border-[#1E293B] flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onBackToSite}
-              className="flex items-center gap-3 text-left min-w-0"
-            >
-              <img
-                src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
-                alt="Aubain Design and Digital 3D logo"
-                referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/50 bg-[#070B14] shrink-0"
-              />
-              <span className="min-w-0">
-                <span className="font-display font-extrabold text-[15px] tracking-tight text-white block leading-tight">
-                  Aubain Design &amp; Digital
-                </span>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-[#38BDF8] block mt-0.5">
-                  Owner Portal
-                </span>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(false)}
-              aria-label="Close owner navigation"
-              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white shrink-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
+    <div className="min-h-screen bg-[#F4F7FB] text-[#070B14] flex">
+      {/* Left Sidebar */}
+      <aside className="w-64 shrink-0 bg-[#070B14] text-white flex flex-col justify-between border-r border-slate-800">
+        <div className="p-5 space-y-6">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/add-gaming-logo.png"
+              alt="Aubain Design and Digital"
+              className="w-9 h-9 rounded-xl bg-slate-900 p-1 border border-slate-800 object-contain"
+            />
+            <div>
+              <p className="text-sm font-extrabold leading-tight">Aubain Design &amp; Digital</p>
+              <p className="text-[10px] font-mono tracking-wider text-sky-400 uppercase">
+                OWNER PORTAL
+              </p>
+            </div>
           </div>
 
-          <div className="p-4 space-y-1">
-            {navItems.map(({ id, label, icon: Icon, count }) => {
-              const active = tab === id;
+          <nav className="space-y-1.5" aria-label="Owner Portal Navigation">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
               return (
                 <button
-                  key={id}
+                  key={item.id}
                   type="button"
+                  data-testid={`owner-tab-${item.id}`}
                   onClick={() => {
-                    setTab(id);
-                    setSidebarOpen(false);
+                    setActiveTab(item.id);
+                    if (item.id !== 'clients') setActiveBusinessId(null);
                   }}
-                  className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-[#2563EB] text-white font-semibold'
-                      : 'text-slate-300 hover:bg-[#0F172A] hover:text-white'
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  <span className="flex items-center gap-2.5">
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{label}</span>
+                    <span>{item.label}</span>
                   </span>
-                  {typeof count === 'number' && (
-                    <span className="font-mono tabular-nums text-xs opacity-80">{count}</span>
+                  {typeof item.badge === 'number' && (
+                    <span
+                      className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
                   )}
                 </button>
               );
             })}
-          </div>
+          </nav>
         </div>
 
-        <div className="p-4 border-t border-[#1E293B] space-y-3">
-          <div className="text-xs space-y-0.5">
-            <p className="font-bold text-white truncate" data-testid="owner-portal-username">
-              {ownerUsername || overview?.owner.username}
-            </p>
-            <p className="text-emerald-400 font-mono text-[11px]">Owner Session Active</p>
+        <div className="p-4 border-t border-slate-800 space-y-3">
+          <div>
+            <p className="text-xs font-bold text-white">{ownerUsername || 'MarleyA'}</p>
+            <p className="text-[11px] text-emerald-400">Owner Session Active</p>
           </div>
-
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={onBackToSite}
-              className="flex-1 py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5"
+              onClick={onExitToSite}
+              className="inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-900 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Website</span>
+              Website
             </button>
             <button
               type="button"
               onClick={handleOwnerLogout}
-              className="py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-red-950/60 border border-[#1E293B] text-xs font-medium text-slate-200 hover:text-red-300 inline-flex items-center gap-1.5"
+              className="inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-900 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              Sign Out
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Main Light Workspace Canvas */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 px-4 sm:px-6 lg:px-8 border-b border-[#DCE4F0] bg-white sticky top-0 z-30 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-400 font-medium">Owner Portal</span>
+            <span className="text-slate-300">/</span>
+            <h1 className="font-extrabold text-[#070B14]">{pageTitleMap[activeTab]}</h1>
+          </div>
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
-              aria-label="Open owner sidebar"
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-[#F4F7FB] border border-[#DCE4F0] text-slate-700"
+              onClick={() => fetchOverview(token)}
+              disabled={loadingData}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:text-[#070B14] hover:bg-slate-50 cursor-pointer"
             >
-              <Menu className="w-5 h-5" />
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+              Sync
             </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-400 hidden sm:inline">Owner Portal</span>
-              <span className="text-slate-300 hidden sm:inline">/</span>
-              <h1 className="font-display font-extrabold text-[#070B14] truncate">{activeLabel}</h1>
-            </div>
+            <button
+              type="button"
+              data-testid="owner-add-business-btn"
+              onClick={() => setShowAddClient(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Add Business
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setAddClientOpen(true)}
-            className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm whitespace-nowrap inline-flex items-center gap-1.5 shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Client Build</span>
-          </button>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
-          {notice && (
-            <div
-              role="status"
-              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2 font-medium">
+        <main className="p-6 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {actionBanner && (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center justify-between gap-3 text-emerald-900 text-sm">
+              <span className="flex items-center gap-2 font-medium">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{notice}</span>
-              </div>
+                {actionBanner}
+              </span>
               <button
                 type="button"
-                onClick={() => setNotice(null)}
-                aria-label="Dismiss alert"
-                className="text-emerald-700 hover:text-emerald-950"
+                onClick={() => setActionBanner(null)}
+                className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           )}
 
-          {loadingData && !overview ? (
-            <div className="card-light rounded-2xl p-10 text-center text-sm text-slate-500">
-              Loading agency operations data...
-            </div>
-          ) : (
-            overview && (
-              <>
-                {/* TAB 1: AGENCY OVERVIEW */}
-                {tab === 'overview' && (
-                  <div className="space-y-6">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">Monthly Recurring (MRR)</p>
-                        <p
-                          data-testid="owner-kpi-mrr"
-                          className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5"
-                        >
-                          {formatCurrency(overview.summary.totalMrr)}/mo
-                        </p>
-                        <p className="text-xs text-emerald-700 font-medium mt-1">
-                          Active care &amp; growth plans
-                        </p>
-                      </div>
+          {/* TAB 1: AGENCY OVERVIEW (FLAGSHIP SKIP THE SHOP ONLY, ZERO FAKE EXAMPLES) */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div className="rounded-3xl bg-[#070B14] text-white p-7 border border-slate-800 shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                <div className="space-y-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Flagship Production Site
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold">Skip The Shop L.L.C.</h2>
+                  <p className="text-sm text-slate-300 max-w-2xl">
+                    Your flagship build at <strong className="text-sky-300">skiptheshop.site</strong>{' '}
+                    is live and ready inside your Business CMS. All dummy examples have been cleared
+                    so every quote inquiry, contract, business portal, and message here is 100% real.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="open-skiptheshop-portal-btn"
+                    onClick={() => {
+                      setActiveTab('clients');
+                      setActiveBusinessId('cli_skiptheshop');
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Open Skip The Shop Site Portal
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('leads');
+                      setShowAutomationsPanel(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 hover:bg-slate-800 text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    <Settings2 className="w-4 h-4 text-sky-400" />
+                    Configure Auto-Emailers
+                  </button>
+                </div>
+              </div>
 
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">Build &amp; Setup Collected</p>
-                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
-                          {formatCurrency(overview.summary.totalSetupRevenue)}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">
-                          Across {overview.summary.totalClients} client builds
-                        </p>
-                      </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                  <p className="text-xs font-semibold text-slate-500">Active Businesses</p>
+                  <p className="text-3xl font-mono font-extrabold text-[#070B14] mt-1">
+                    {overview?.summary.totalClients ?? 1}
+                  </p>
+                  <p className="text-xs text-emerald-600 font-medium mt-1">
+                    {overview?.summary.liveClients ?? 1} live · Flagship active
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                  <p className="text-xs font-semibold text-slate-500">Active Monthly MRR</p>
+                  <p className="text-3xl font-mono font-extrabold text-[#2563EB] mt-1">
+                    {formatCurrency(overview?.summary.totalMrr ?? 50)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">Flat $50/mo maintenance rate</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                  <p className="text-xs font-semibold text-slate-500">Open Quote Inquiries</p>
+                  <p className="text-3xl font-mono font-extrabold text-[#070B14] mt-1">
+                    {overview?.summary.openLeads ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {automations.filter((a) => a.enabled).length}/{automations.length} auto-emailers active
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                  <p className="text-xs font-semibold text-slate-500">Signed 12-Mo Contracts</p>
+                  <p className="text-3xl font-mono font-extrabold text-emerald-700 mt-1">
+                    {overview?.summary.signedContracts ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {contracts.length} total contract{contracts.length === 1 ? '' : 's'} generated
+                  </p>
+                </div>
+              </div>
 
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">Live Production Sites</p>
-                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
-                          {overview.summary.liveClients} / {overview.summary.totalClients}
-                        </p>
-                        <p className="text-xs text-emerald-700 font-medium mt-1">
-                          Flagship: skiptheshop.site
-                        </p>
-                      </div>
-
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">Open Preview Leads</p>
-                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#2563EB] mt-1.5">
-                          {overview.summary.openLeads}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">
-                          From website preview form
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                      <div className="lg:col-span-7 card-light rounded-2xl overflow-hidden">
-                        <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
-                          <h2 className="font-display font-bold text-base text-[#070B14]">
-                            Active Client Engines
-                          </h2>
-                          <button
-                            type="button"
-                            onClick={() => setTab('clients')}
-                            className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8]"
-                          >
-                            Manage Roster
-                          </button>
-                        </div>
-                        <div className="divide-y divide-[#DCE4F0]">
-                          {overview.clients.slice(0, 5).map((client) => (
-                            <div
-                              key={client.id}
-                              className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-[#F4F7FB]"
-                            >
-                              <div className="min-w-0">
-                                <p className="text-sm font-bold text-[#070B14] truncate">
-                                  {client.businessName}
-                                </p>
-                                <p className="text-xs text-slate-500 truncate mt-0.5">
-                                  {client.trade} · {client.city} ·{' '}
-                                  <span className="font-mono text-slate-700">{client.domain}</span>
-                                </p>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <p className="font-mono tabular-nums text-sm font-bold text-[#070B14]">
-                                  ${client.monthlyMrr}/mo
-                                </p>
-                                <p className={`text-xs font-semibold ${CLIENT_STATUS_STYLES[client.status].color}`}>
-                                  {CLIENT_STATUS_STYLES[client.status].label}
-                                </p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="lg:col-span-5 card-light rounded-2xl overflow-hidden">
-                        <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
-                          <h2 className="font-display font-bold text-base text-[#070B14]">
-                            Incoming 60-Sec Preview Leads
-                          </h2>
-                          <button
-                            type="button"
-                            onClick={() => setTab('leads')}
-                            className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8]"
-                          >
-                            Open Pipeline
-                          </button>
-                        </div>
-                        <div className="divide-y divide-[#DCE4F0]">
-                          {overview.leads.slice(0, 4).map((lead) => (
-                            <div key={lead.id} className="px-5 py-3.5 space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="text-sm font-bold text-[#070B14] truncate">
-                                  {lead.businessName}
-                                </p>
-                                <span className={`text-xs font-semibold shrink-0 ${LEAD_STATUS_STYLES[lead.status].color}`}>
-                                  {LEAD_STATUS_STYLES[lead.status].label}
-                                </span>
-                              </div>
-                              <p className="text-xs text-slate-500">
-                                {lead.trade} · {lead.baseCity} · {lead.contact}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 2: CLIENT BUILDS */}
-                {tab === 'clients' && (
-                  <div className="card-light rounded-2xl overflow-hidden">
-                    <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
-                      <h2 className="font-display font-bold text-base text-[#070B14]">
-                        Aubain Design and Digital Client Roster
-                      </h2>
-                      <span className="text-xs font-mono text-slate-500">
-                        {overview.clients.length} total clients
-                      </span>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-[#DCE4F0] text-xs text-slate-500 bg-[#F4F7FB]">
-                            <th className="py-3 px-4 font-semibold">Client &amp; Domain</th>
-                            <th className="py-3 px-4 font-semibold">Plan</th>
-                            <th className="py-3 px-4 font-semibold text-right">MRR</th>
-                            <th className="py-3 px-4 font-semibold">Status</th>
-                            <th className="py-3 px-4 font-semibold text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#DCE4F0] text-sm">
-                          {overview.clients.map((client) => (
-                            <tr key={client.id} className="hover:bg-[#F4F7FB]">
-                              <td className="py-3.5 px-4">
-                                <p className="font-bold text-[#070B14]">{client.businessName}</p>
-                                <p className="text-xs text-slate-500 mt-0.5">
-                                  {client.trade} · {client.city} ·{' '}
-                                  <span className="font-mono text-[#2563EB]">{client.domain}</span>
-                                </p>
-                                {client.referredByCode && (
-                                  <p className="text-[11px] font-mono font-semibold text-emerald-700 mt-1 inline-flex items-center gap-1">
-                                    <Gift className="w-3 h-3 shrink-0" />
-                                    <span>
-                                      Referred by {client.referredByCode} ·{' '}
-                                      {client.buildAccepted
-                                        ? 'Build Accepted (Coupon Sent)'
-                                        : 'Awaiting Build Acceptance'}
-                                    </span>
-                                  </p>
-                                )}
-                                {client.notes && (
-                                  <p className="text-xs text-slate-600 mt-1">{client.notes}</p>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-4 text-xs text-slate-700">
-                                <div className="font-semibold whitespace-nowrap">
-                                  {client.planName}
-                                </div>
-                                {client.selectedAddons && client.selectedAddons.length > 0 && (
-                                  <div className="text-[11px] font-mono text-[#2563EB] mt-0.5">
-                                    Add-ons: {formatAddonSummary(client.selectedAddons, 80)}
-                                  </div>
-                                )}
-                                <div className="text-slate-500 font-mono mt-0.5 whitespace-nowrap">
-                                  Setup paid: {formatCurrency(client.setupPaid)}
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-right text-[#070B14] whitespace-nowrap">
-                                {formatCurrency(client.monthlyMrr)}/mo
-                              </td>
-                              <td className="py-3.5 px-4 whitespace-nowrap">
-                                <select
-                                  aria-label={`Status for ${client.businessName}`}
-                                  value={client.status}
-                                  onChange={(e) =>
-                                    handleUpdateClientStatus(
-                                      client.id,
-                                      e.target.value as ClientBuildStatus
-                                    )
-                                  }
-                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                                >
-                                  <option value="onboarding">Onboarding</option>
-                                  <option value="building">Building Engine</option>
-                                  <option value="live">Live Production</option>
-                                  <option value="paused">Paused</option>
-                                </select>
-                              </td>
-                              <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setUploadClientId(client.id);
-                                      setTab('deliverables');
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-semibold text-[#1D4ED8] inline-flex items-center gap-1"
-                                  >
-                                    <Upload className="w-3.5 h-3.5" />
-                                    <span>Upload Files</span>
-                                  </button>
-                                  {client.domain === 'skiptheshop.site' && (
-                                    <a
-                                      href="https://skiptheshop.site"
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="px-2.5 py-1.5 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-xs font-semibold text-[#070B14] inline-flex items-center gap-1"
-                                    >
-                                      <span>Open</span>
-                                      <ArrowUpRight className="w-3.5 h-3.5" />
-                                    </a>
-                                  )}
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove ${client.businessName}`}
-                                    onClick={() => handleDeleteClient(client.id, client.businessName)}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 2B: CLIENT FILES & PRODUCT UPLOADS */}
-                {tab === 'deliverables' && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6" data-testid="owner-deliverables-tab">
-                    {/* Upload Product Form */}
-                    <form
-                      onSubmit={handleUploadDeliverable}
-                      noValidate
-                      className="lg:col-span-5 card-featured-light rounded-2xl overflow-hidden self-start"
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-extrabold text-[#070B14]">
+                      Businesses &amp; Site Owner Portals
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('clients')}
+                      className="text-xs font-bold text-[#2563EB] hover:underline cursor-pointer"
                     >
-                      <div className="px-5 py-3.5 bg-[#070B14] text-white border-b border-[#1E293B]">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#38BDF8] flex items-center gap-1.5">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>Deliver Product to Client Account</span>
-                        </p>
-                        <h2 className="font-display font-bold text-base text-white mt-0.5">
-                          Upload Client Design or Bundle
-                        </h2>
-                      </div>
-
-                      <div className="p-5 space-y-4">
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          Upload finished business cards, QR codes, social media bundles, 3D logos,
-                          or print flyers. Files appear immediately inside ONLY that client&apos;s{' '}
-                          <strong>My Account → My Files &amp; Products</strong> vault.
-                        </p>
-
-                        {uploadError && (
-                          <div
-                            role="alert"
-                            className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium"
-                          >
-                            {uploadError}
+                      Manage All
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {clients.map((c) => (
+                      <div
+                        key={c.id}
+                        className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-bold text-[#070B14]">{c.businessName}</p>
+                            {c.isFlagship && (
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">
+                                Flagship
+                              </span>
+                            )}
                           </div>
-                        )}
-
-                        <div>
-                          <label
-                            htmlFor="owner-upload-client"
-                            className="block text-xs font-bold text-slate-700 mb-1"
-                          >
-                            Select Client Account *
-                          </label>
-                          <select
-                            id="owner-upload-client"
-                            data-testid="owner-upload-client"
-                            value={uploadClientId}
-                            onChange={(e) => setUploadClientId(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                          >
-                            {overview.clients.map((client) => (
-                              <option key={client.id} value={client.id}>
-                                {client.businessName}
-                                {client.referralCode ? ` (${client.referralCode})` : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="owner-upload-category"
-                            className="block text-xs font-bold text-slate-700 mb-1"
-                          >
-                            Product Category *
-                          </label>
-                          <select
-                            id="owner-upload-category"
-                            data-testid="owner-upload-category"
-                            value={uploadCategory}
-                            onChange={(e) =>
-                              setUploadCategory(e.target.value as DeliverableCategory)
-                            }
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                          >
-                            {DELIVERABLE_CATEGORIES.map((cat) => (
-                              <option key={cat.id} value={cat.id}>
-                                {cat.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="owner-upload-title"
-                            className="block text-xs font-bold text-slate-700 mb-1"
-                          >
-                            Product Title *
-                          </label>
-                          <input
-                            id="owner-upload-title"
-                            data-testid="owner-upload-title"
-                            type="text"
-                            required
-                            value={uploadTitle}
-                            onChange={(e) => setUploadTitle(e.target.value)}
-                            placeholder="e.g., Spring Instagram Launch Bundle or Print Business Cards"
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="owner-upload-file"
-                            className="block text-xs font-bold text-slate-700 mb-1"
-                          >
-                            Choose File (PNG, JPG, WEBP, SVG, PDF, or ZIP · Max 5 MB) *
-                          </label>
-                          <input
-                            key={uploadFileInputKey}
-                            id="owner-upload-file"
-                            data-testid="owner-upload-file"
-                            type="file"
-                            accept=".png,.jpg,.jpeg,.webp,.svg,.pdf,.zip"
-                            onChange={(e) => {
-                              const picked = e.target.files?.[0] || null;
-                              setUploadFile(picked);
-                              setUploadError(null);
-                            }}
-                            className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#070B14] file:text-white hover:file:bg-[#2563EB] cursor-pointer"
-                          />
-                          {uploadFile && (
-                            <p className="text-[11px] font-mono text-emerald-700 mt-1.5">
-                              Selected: {uploadFile.name} ({formatFileSize(uploadFile.size)})
-                            </p>
-                          )}
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="owner-upload-notes"
-                            className="block text-xs font-bold text-slate-700 mb-1"
-                          >
-                            Delivery Notes (Optional)
-                          </label>
-                          <textarea
-                            id="owner-upload-notes"
-                            data-testid="owner-upload-notes"
-                            rows={2}
-                            value={uploadNotes}
-                            onChange={(e) => setUploadNotes(e.target.value)}
-                            placeholder="Print specs, sizing, or instructions for your client..."
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                          />
-                        </div>
-
-                        <button
-                          type="submit"
-                          disabled={uploadBusy}
-                          data-testid="owner-upload-submit"
-                          className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
-                        >
-                          <Upload className="w-4 h-4" />
-                          <span>
-                            {uploadBusy ? 'Uploading to Client Vault...' : 'Upload to Client Account'}
-                          </span>
-                        </button>
-                      </div>
-                    </form>
-
-                    {/* Uploaded Deliverables Directory */}
-                    <div className="lg:col-span-7 card-light rounded-2xl overflow-hidden">
-                      <div className="px-5 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <h2 className="font-display font-bold text-base text-[#070B14]">
-                            Uploaded Client Products ({(overview.deliverables || []).length})
-                          </h2>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            Each file is strictly isolated to its assigned client account.
+                            {c.domain} · {c.city} · {formatCurrency(c.monthlyMrr)}/mo
                           </p>
                         </div>
-                        <select
-                          aria-label="Filter uploaded files by client"
-                          value={deliverablesClientFilter}
-                          onChange={(e) => setDeliverablesClientFilter(e.target.value)}
-                          className="px-3 py-1.5 rounded-lg bg-[#F4F7FB] border border-slate-300 text-xs font-semibold text-[#070B14]"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('clients');
+                            setActiveBusinessId(c.id);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
                         >
-                          <option value="all">All Clients</option>
-                          {overview.clients.map((client) => (
-                            <option key={client.id} value={client.id}>
-                              {client.businessName}
-                            </option>
-                          ))}
-                        </select>
+                          Open Portal
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-
-                      {(() => {
-                        const list = (overview.deliverables || []).filter((item) =>
-                          deliverablesClientFilter === 'all'
-                            ? true
-                            : item.clientId === deliverablesClientFilter
-                        );
-                        if (list.length === 0) {
-                          return (
-                            <div className="p-10 text-center text-sm text-slate-500">
-                              No deliverables uploaded for this selection yet.
-                            </div>
-                          );
-                        }
-                        return (
-                          <div
-                            data-testid="owner-deliverables-list"
-                            className="divide-y divide-[#DCE4F0]"
-                          >
-                            {list.map((item) => (
-                              <div
-                                key={item.id}
-                                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#F4F7FB]"
-                              >
-                                <div className="flex items-start gap-3.5 min-w-0">
-                                  {isPreviewableImageMime(item.mimeType, item.fileName) ? (
-                                    <div className="w-16 h-12 rounded-lg border border-[#DCE4F0] bg-[#070B14] overflow-hidden shrink-0">
-                                      <img
-                                        src={item.fileUrl}
-                                        alt={item.title}
-                                        className="w-full h-full object-contain p-1"
-                                      />
-                                    </div>
-                                  ) : (
-                                    <div className="w-16 h-12 rounded-lg border border-[#DCE4F0] bg-slate-100 flex items-center justify-center shrink-0">
-                                      <FileText className="w-5 h-5 text-slate-500" />
-                                    </div>
-                                  )}
-                                  <div className="min-w-0 space-y-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <p className="text-sm font-bold text-[#070B14] truncate">
-                                        {item.title}
-                                      </p>
-                                      <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D4ED8]">
-                                        {DELIVERABLE_CATEGORY_MAP[item.category]?.shortLabel ||
-                                          'Product'}
-                                      </span>
-                                    </div>
-                                    <p className="text-xs text-slate-600">
-                                      Client: <strong>{item.clientName}</strong> · Code{' '}
-                                      <span className="font-mono font-bold text-[#070B14]">
-                                        {item.referralCode}
-                                      </span>
-                                    </p>
-                                    <p className="text-[11px] font-mono text-slate-500 truncate">
-                                      {item.fileName} · {formatFileSize(item.fileSizeBytes)} ·{' '}
-                                      {item.createdAt}
-                                    </p>
-                                    {item.notes && (
-                                      <p className="text-xs text-slate-600">{item.notes}</p>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                                  <a
-                                    href={`${item.fileUrl}?download=1&name=${encodeURIComponent(item.fileName)}`}
-                                    download={item.fileName}
-                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-[#DCE4F0] text-xs font-bold text-[#070B14] inline-flex items-center gap-1"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Download</span>
-                                  </a>
-                                  <button
-                                    type="button"
-                                    aria-label={`Delete ${item.title}`}
-                                    onClick={() => handleDeleteDeliverable(item.id, item.title)}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      })()}
-                    </div>
+                    ))}
                   </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-extrabold text-[#070B14]">
+                      Inbound Quote Inquiries ({leads.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('leads')}
+                      className="text-xs font-bold text-[#2563EB] hover:underline cursor-pointer"
+                    >
+                      Open Quoting Desk
+                    </button>
+                  </div>
+                  {leads.length === 0 ? (
+                    <div className="py-10 px-4 text-center rounded-2xl bg-slate-50 border border-dashed border-slate-200 space-y-2">
+                      <Inbox className="w-6 h-6 text-slate-400 mx-auto" />
+                      <p className="text-sm font-semibold text-slate-700">
+                        No quote inquiries yet — inbox is clean
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        New website quote requests and contact inquiries automatically appear here
+                        and trigger your configured auto-emailers.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {leads.slice(0, 4).map((l) => (
+                        <button
+                          key={l.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedLeadId(l.id);
+                            setActiveTab('leads');
+                          }}
+                          className="w-full text-left p-4 rounded-2xl border border-slate-200 hover:border-[#2563EB] bg-slate-50/70 flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div>
+                            <p className="text-sm font-bold text-[#070B14]">{l.businessName}</p>
+                            <p className="text-xs text-slate-500">
+                              {l.trade} · {l.baseCity} · Est. {formatCurrency(l.quotedSetup ?? l.estimatedSetup ?? 150)}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                              LEAD_STATUS_META[l.status]?.className || LEAD_STATUS_META.new.className
+                            }`}
+                          >
+                            {LEAD_STATUS_META[l.status]?.label || l.status}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: BUSINESSES & PER-BUSINESS SITE OWNER PORTAL CMS */}
+          {activeTab === 'clients' &&
+            (activeBusiness ? (
+              <BusinessSiteWorkspace
+                token={token}
+                client={activeBusiness}
+                siteContent={
+                  siteContents[activeBusiness.id] || {
+                    clientId: activeBusiness.id,
+                    heroHeadline: `${activeBusiness.businessName}`,
+                    heroSubheadline: '',
+                    brandTagline: '',
+                    accentColor: '#2563EB',
+                    publicPhone: activeBusiness.phoneNumber || '',
+                    publicEmail: activeBusiness.email || '',
+                    serviceArea: activeBusiness.city,
+                    businessHours: '',
+                    promoBanner: '',
+                    aboutCopy: '',
+                    services: [],
+                    media: [],
+                    updatedAt: activeBusiness.createdAt,
+                  }
+                }
+                deliverables={deliverables.filter((d) => d.clientId === activeBusiness.id)}
+                messages={allMessages.filter(
+                  (m) =>
+                    m.clientId === activeBusiness.id ||
+                    (activeBusiness.referralCode && m.referralCode === activeBusiness.referralCode)
                 )}
+                contract={
+                  contracts.find(
+                    (ctr) =>
+                      ctr.id === activeBusiness.contractId || ctr.clientId === activeBusiness.id
+                  ) || null
+                }
+                onBack={() => setActiveBusinessId(null)}
+                onRefresh={() => fetchOverview(token)}
+                onBanner={showNotice}
+              />
+            ) : (
+              <div className="space-y-5">
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB]">
+                      Per-Business Site Owner Portals
+                    </p>
+                    <h2 className="text-xl font-extrabold text-[#070B14] mt-0.5">
+                      Select a Business to Upload Site Content &amp; Manage Builds
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Click into any business below to edit its website copy, pricing packages,
+                      upload site photos/banners, deliver add-on files, and message the client
+                      directly.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddClient(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add New Business
+                  </button>
+                </div>
 
-                {/* TAB 3: INBOUND PREVIEW LEADS */}
-                {tab === 'leads' && (
-                  <div className="space-y-4">
-                    {overview.leads.map((lead) => {
-                      const noteVal =
-                        leadNotesDraft[lead.id] !== undefined
-                          ? leadNotesDraft[lead.id]
-                          : lead.ownerNotes || '';
-                      return (
-                        <div key={lead.id} className="card-light rounded-2xl p-5 space-y-4">
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5" data-testid="owner-businesses-grid">
+                  {clients.map((client) => {
+                    const sc = siteContents[client.id];
+                    const mediaCount = sc?.media?.length ?? 0;
+                    const serviceCount = sc?.services?.length ?? 0;
+                    const delivCount = deliverables.filter((d) => d.clientId === client.id).length;
+                    return (
+                      <div
+                        key={client.id}
+                        className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-5"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-3">
                             <div>
-                              <h3 className="font-display font-bold text-lg text-[#070B14]">
-                                {lead.businessName}
-                              </h3>
-                              <p className="text-xs text-slate-600 mt-1">
-                                {lead.trade} · {lead.baseCity} · Contact:{' '}
-                                <span className="font-mono font-semibold text-[#070B14]">
-                                  {lead.contact}
-                                </span>
-                              </p>
-                              <p className="text-xs font-semibold text-[#2563EB] mt-1">
-                                Tier: {lead.preferredPlan}
-                              </p>
-                              {lead.referralCode && (
-                                <p
-                                  data-testid={`owner-lead-referral-${lead.id}`}
-                                  className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
-                                >
-                                  <Gift className="w-3.5 h-3.5 shrink-0" />
-                                  <span>
-                                    Referred by code{' '}
-                                    <span className="font-mono font-bold">{lead.referralCode}</span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-lg font-extrabold text-[#070B14]">
+                                  {client.businessName}
+                                </h3>
+                                {client.isFlagship && (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
+                                    Flagship
                                   </span>
-                                </p>
-                              )}
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
+                                <Globe className="w-3.5 h-3.5 text-[#2563EB]" />
+                                {client.domain} · {client.city}
+                              </p>
                             </div>
+                            <select
+                              aria-label={`Status for ${client.businessName}`}
+                              value={client.status}
+                              onChange={(e) =>
+                                handleUpdateClientStatus(
+                                  client.id,
+                                  e.target.value as ClientBuildStatus
+                                )
+                              }
+                              className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[#070B14]"
+                            >
+                              <option value="onboarding">Onboarding</option>
+                              <option value="building">Building</option>
+                              <option value="live">Live</option>
+                              <option value="paused">Paused</option>
+                            </select>
+                          </div>
 
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <select
-                                aria-label={`Lead status for ${lead.businessName}`}
-                                value={lead.status}
-                                onChange={(e) =>
-                                  handleUpdateLead(lead.id, e.target.value as LeadStatus, noteVal)
-                                }
-                                className="px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                              >
-                                <option value="new">New Inquiry</option>
-                                <option value="preview_sent">Preview Sent</option>
-                                <option value="converted">Converted</option>
-                                <option value="archived">Archived</option>
-                              </select>
-
-                              {lead.status !== 'converted' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleConvertLead(lead.id, lead.businessName)}
-                                  className="px-3 py-2 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-xs font-bold text-white"
-                                >
-                                  Convert to Client
-                                </button>
-                              )}
+                          <div className="grid grid-cols-3 gap-2.5 text-center">
+                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                              <p className="text-[10px] text-slate-500 font-semibold">Services</p>
+                              <p className="text-sm font-mono font-extrabold text-[#070B14]">
+                                {serviceCount}
+                              </p>
+                            </div>
+                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                              <p className="text-[10px] text-slate-500 font-semibold">Site Media</p>
+                              <p className="text-sm font-mono font-extrabold text-[#2563EB]">
+                                {mediaCount}
+                              </p>
+                            </div>
+                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                              <p className="text-[10px] text-slate-500 font-semibold">Vault Files</p>
+                              <p className="text-sm font-mono font-extrabold text-emerald-700">
+                                {delivCount}
+                              </p>
                             </div>
                           </div>
 
-                          <div className="flex flex-col sm:flex-row gap-2.5">
-                            <input
-                              type="text"
-                              aria-label={`Owner notes for ${lead.businessName}`}
-                              value={noteVal}
-                              onChange={(e) =>
-                                setLeadNotesDraft((prev) => ({
-                                  ...prev,
-                                  [lead.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="Add owner follow-up notes..."
-                              className="flex-1 px-3.5 py-2 rounded-lg bg-[#F4F7FB] border border-slate-300 text-xs text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                            />
+                          <p className="text-xs text-slate-600 line-clamp-2">{client.notes}</p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                          <button
+                            type="button"
+                            data-testid={`open-business-portal-${client.id}`}
+                            onClick={() => setActiveBusinessId(client.id)}
+                            className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                          >
+                            Open Business Site Portal
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                          {!client.isFlagship && (
                             <button
                               type="button"
-                              onClick={() => handleUpdateLead(lead.id, lead.status, noteVal)}
-                              className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-xs font-bold text-[#070B14] shrink-0"
+                              onClick={() => handleDeleteClient(client.id)}
+                              className="p-2.5 rounded-xl border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-200 cursor-pointer"
+                              title="Remove business"
                             >
-                              Save Note
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+          {/* TAB 3: QUOTES, DETAILED INQUIRIES, AUTO-EMAILERS & AUTOMATED 12-MO CONTRACT */}
+          {activeTab === 'leads' && (
+            <div className="space-y-6">
+              {/* Auto-Emailer Bar */}
+              <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
+                <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 bg-[#070B14] text-white">
+                  <div className="flex items-center gap-2.5">
+                    <Mail className="w-5 h-5 text-sky-400" />
+                    <div>
+                      <h2 className="text-base font-extrabold">
+                        Skip-The-Shop Style Quoting &amp; Auto-Emailer Engine
+                      </h2>
+                      <p className="text-xs text-slate-300">
+                        {overview?.emailProviderConfigured
+                          ? 'Live Email API Connected — Auto-emailers dispatch automatically.'
+                          : 'Auto-emailers log & render automatically (connect RESEND_API_KEY in Secrets for live inbox delivery, or open 1-click mailto).'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="toggle-auto-emailers-btn"
+                    onClick={() => setShowAutomationsPanel((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#070B14] text-xs font-bold cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    {showAutomationsPanel ? 'Hide Auto-Emailers' : `Configure Auto-Emailers (${automations.filter((a) => a.enabled).length} On)`}
+                  </button>
+                </div>
+
+                {showAutomationsPanel && (
+                  <div
+                    className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 border-t border-slate-200"
+                    data-testid="auto-emailers-panel"
+                  >
+                    {automations.map((rule) => {
+                      const isEditing = editingRuleId === rule.id;
+                      return (
+                        <div
+                          key={rule.id}
+                          className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-extrabold text-[#070B14]">{rule.name}</h3>
+                              <p className="text-xs text-slate-500 mt-0.5">{rule.description}</p>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`toggle-rule-${rule.id}`}
+                              onClick={() => handleToggleAutomation(rule)}
+                              className={`px-3 py-1 rounded-full text-[11px] font-bold border cursor-pointer shrink-0 ${
+                                rule.enabled
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              {rule.enabled ? 'ON · Auto' : 'OFF'}
                             </button>
                           </div>
+
+                          {isEditing ? (
+                            <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                              <input
+                                type="text"
+                                value={ruleSubjectDraft}
+                                onChange={(e) => setRuleSubjectDraft(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-[#070B14]"
+                                placeholder="Email subject template"
+                              />
+                              <textarea
+                                rows={4}
+                                value={ruleBodyDraft}
+                                onChange={(e) => setRuleBodyDraft(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-[#070B14] font-mono"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingRuleId(null)}
+                                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveAutomationTemplate(rule.id)}
+                                  className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer"
+                                >
+                                  Save Template
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                              <p className="text-[11px] text-slate-500 truncate">
+                                Subject: <strong className="text-slate-700">{rule.subjectTemplate}</strong>
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingRuleId(rule.id);
+                                  setRuleSubjectDraft(rule.subjectTemplate);
+                                  setRuleBodyDraft(rule.bodyTemplate);
+                                }}
+                                className="text-xs font-bold text-[#2563EB] hover:underline shrink-0 cursor-pointer"
+                              >
+                                Edit Template
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
                 )}
+              </div>
 
-                {/* TAB 4: REFERRALS & FREE-MONTH REWARDS APPROVAL */}
-                {tab === 'referrals' && (
-                  <div className="space-y-6" data-testid="owner-referrals-tab">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">Total Referred Leads</p>
-                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1">
-                          {(overview.referrals || []).length}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">Submitted with a client code</p>
-                      </div>
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">
-                          Awaiting Build Acceptance
-                        </p>
-                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-amber-600 mt-1">
-                          {(overview.referrals || []).filter((r) => !r.couponIssued).length}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">
-                          Coupon locked until signed up &amp; accepted
-                        </p>
-                      </div>
-                      <div className="card-light rounded-xl p-5">
-                        <p className="text-xs font-semibold text-slate-500">
-                          Free-Month Coupons Issued
-                        </p>
-                        <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-emerald-700 mt-1">
-                          {(overview.coupons || []).length}
-                        </p>
-                        <p className="text-xs text-emerald-700 font-medium mt-1">
-                          {(overview.coupons || []).filter((c) => c.status === 'redeemed').length}{' '}
-                          redeemed by clients
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="card-light rounded-2xl overflow-hidden">
-                      <div className="px-5 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                          <h2 className="font-display font-bold text-base text-[#070B14]">
-                            Referral Qualification &amp; Build Acceptance Queue
-                          </h2>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            A client only receives their 1-Month Free Maintenance coupon after their
-                            referred customer signs up AND you accept their site build below.
-                          </p>
-                        </div>
-                      </div>
-
-                      {(overview.referrals || []).length === 0 ? (
-                        <div className="p-8 text-center text-sm text-slate-500">
-                          No referral-coded quotes submitted yet.
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-[#DCE4F0]">
-                          {(overview.referrals || []).map((ref) => (
-                            <div
-                              key={ref.id}
-                              data-testid={`owner-referral-row-${ref.id}`}
-                              className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              {/* Leads Master-Detail Quoting Desk */}
+              {leads.length === 0 ? (
+                <div
+                  className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center space-y-3"
+                  data-testid="empty-leads-state"
+                >
+                  <Inbox className="w-10 h-10 text-slate-400 mx-auto" />
+                  <h3 className="text-lg font-extrabold text-[#070B14]">
+                    No Inbound Quote Inquiries Yet
+                  </h3>
+                  <p className="text-sm text-slate-500 max-w-lg mx-auto">
+                    All dummy leads have been removed. When a customer submits the detailed Project
+                    Quote Inquiry form on the Pricing page (or Contact Us), their full project
+                    details appear here for quoting, auto-emails, proposal acceptance, and automated
+                    12-month contract e-signatures.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  {/* Lead List */}
+                  <div className="lg:col-span-4 space-y-3">
+                    {leads.map((lead) => {
+                      const active = selectedLead?.id === lead.id;
+                      const meta = LEAD_STATUS_META[lead.status] || LEAD_STATUS_META.new;
+                      return (
+                        <button
+                          key={lead.id}
+                          type="button"
+                          data-testid={`lead-row-${lead.id}`}
+                          onClick={() => setSelectedLeadId(lead.id)}
+                          className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#070B14] text-white border-[#070B14] shadow-md'
+                              : 'bg-white text-[#070B14] border-slate-200 hover:border-[#2563EB]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-extrabold">{lead.businessName}</p>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                                active
+                                  ? 'bg-sky-500/20 text-sky-300 border-sky-400/30'
+                                  : meta.className
+                              }`}
                             >
-                              <div className="space-y-1.5 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <h3 className="font-display font-bold text-base text-[#070B14]">
-                                    {ref.referredBusinessName}
-                                  </h3>
-                                  <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono text-[11px] font-bold text-[#1D4ED8]">
-                                    Code: {ref.referralCode}
-                                  </span>
-                                  <span
-                                    className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                                      ref.status === 'build_accepted'
-                                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
-                                        : ref.status === 'signed_up'
-                                        ? 'bg-amber-50 border border-amber-200 text-amber-800'
-                                        : 'bg-slate-100 border border-slate-200 text-slate-700'
+                              {meta.label}
+                            </span>
+                          </div>
+                          <p className={`text-xs mt-1 ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                            {lead.contactName || lead.contact} · {lead.baseCity}
+                          </p>
+                          <p className={`text-[11px] font-mono mt-2 ${active ? 'text-sky-300' : 'text-[#2563EB]'}`}>
+                            Est. {formatCurrency(lead.quotedSetup ?? lead.estimatedSetup ?? 150)} setup ·{' '}
+                            {formatCurrency(lead.quotedMonthly ?? lead.estimatedMonthly ?? 149)}/mo
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Lead Detail: Quote Builder + Proposal Link + Communications + Contract */}
+                  {selectedLead && (
+                    <div className="lg:col-span-8 space-y-5">
+                      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5">
+                        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100">
+                          <div>
+                            <h3 className="text-xl font-extrabold text-[#070B14]">
+                              {selectedLead.businessName}
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-1">
+                              {selectedLead.contactName && <strong>{selectedLead.contactName} · </strong>}
+                              {selectedLead.email || selectedLead.contact}
+                              {selectedLead.phone && ` · ${selectedLead.phone}`} · {selectedLead.trade} ·{' '}
+                              {selectedLead.baseCity}
+                            </p>
+                            {selectedLead.referralCode && (
+                              <p className="text-xs font-bold text-emerald-700 mt-1">
+                                Referred using code: <span className="font-mono">{selectedLead.referralCode}</span>
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {selectedLead.proposalToken && (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="copy-proposal-link-btn"
+                                  onClick={() => copyProposalLink(selectedLead.proposalToken!)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#070B14] hover:border-[#2563EB] cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                  {copiedUrl === selectedLead.proposalToken
+                                    ? 'Copied Link!'
+                                    : 'Copy Proposal Link'}
+                                </button>
+                                <a
+                                  href={`/#proposal/${selectedLead.proposalToken}`}
+                                  data-testid="open-proposal-link"
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-200 bg-blue-50 text-xs font-bold text-[#2563EB]"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  Open Proposal Page
+                                </a>
+                              </>
+                            )}
+                            {selectedLead.status !== 'converted' && (
+                              <button
+                                type="button"
+                                data-testid="convert-lead-to-business-btn"
+                                onClick={() => handleConvertLeadToClient(selectedLead.id)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Accept &amp; Open Business Portal
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Detailed Scope submitted by customer */}
+                        {(selectedLead.scopeDetails ||
+                          selectedLead.currentWebsite ||
+                          selectedLead.targetTimeline) && (
+                          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                            <p className="font-bold uppercase tracking-wider text-slate-500">
+                              Customer Inquiry Scope
+                            </p>
+                            {selectedLead.scopeDetails && (
+                              <p className="text-sm text-[#070B14] whitespace-pre-wrap">
+                                {selectedLead.scopeDetails}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap gap-4 text-slate-500 pt-1">
+                              {selectedLead.currentWebsite && (
+                                <span>Current Site: {selectedLead.currentWebsite}</span>
+                              )}
+                              {selectedLead.targetTimeline && (
+                                <span>Target Launch: {selectedLead.targetTimeline}</span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Quote & Proposal Builder Form */}
+                        <form onSubmit={handleSendProposalQuote} className="space-y-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Quoted Plan
+                              </label>
+                              <select
+                                value={quotePlanId}
+                                onChange={(e) => {
+                                  const nextPlan = e.target.value as PlanId;
+                                  setQuotePlanId(nextPlan);
+                                  const t = calculateCheckoutTotals({
+                                    planId: nextPlan,
+                                    addonIds: quoteAddons,
+                                  });
+                                  setQuoteSetupInput(String(t.dueToday));
+                                  setQuoteMonthlyInput(String(t.monthlyAmount));
+                                }}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-[#070B14]"
+                              >
+                                <option value="growth_plan">Zero-Down Growth (12-Mo Contract)</option>
+                                <option value="outright_build">The Outright Build ($50/mo Opt.)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Quoted Setup + Add-Ons ($)
+                              </label>
+                              <input
+                                type="number"
+                                value={quoteSetupInput}
+                                onChange={(e) => setQuoteSetupInput(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono text-[#070B14]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Quoted Monthly ($/mo)
+                              </label>
+                              <input
+                                type="number"
+                                value={quoteMonthlyInput}
+                                onChange={(e) => setQuoteMonthlyInput(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono text-[#070B14]"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                              Included Add-Ons
+                            </label>
+                            <div className="flex flex-wrap gap-2">
+                              {PACKAGE_ADDONS.map((addon) => {
+                                const checked = quoteAddons.includes(addon.id);
+                                return (
+                                  <button
+                                    key={addon.id}
+                                    type="button"
+                                    onClick={() => {
+                                      const next = checked
+                                        ? quoteAddons.filter((id) => id !== addon.id)
+                                        : [...quoteAddons, addon.id];
+                                      setQuoteAddons(next);
+                                      const t = calculateCheckoutTotals({
+                                        planId: quotePlanId,
+                                        addonIds: next,
+                                      });
+                                      setQuoteSetupInput(String(t.dueToday));
+                                      setQuoteMonthlyInput(String(t.monthlyAmount));
+                                    }}
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                                      checked
+                                        ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
                                     }`}
                                   >
-                                    {ref.status === 'build_accepted'
-                                      ? 'Build Accepted · Coupon Issued'
-                                      : ref.status === 'signed_up'
-                                      ? 'Signed Up · Awaiting Build Acceptance'
-                                      : 'Quote Submitted · Awaiting Signup'}
-                                  </span>
-                                </div>
-                                <p className="text-xs text-slate-600">
-                                  Contact: {ref.referredContact || 'On file'} · Submitted{' '}
-                                  {ref.createdAt}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
-                                  <span className="text-emerald-700">✓ 1. Quote w/ Code</span>
-                                  <span
-                                    className={
-                                      ref.signedUp ? 'text-emerald-700' : 'text-slate-400'
-                                    }
-                                  >
-                                    {ref.signedUp ? '✓' : '○'} 2. Customer Signed Up
-                                  </span>
-                                  <span
-                                    className={
-                                      ref.buildAccepted ? 'text-emerald-700' : 'text-slate-400'
-                                    }
-                                  >
-                                    {ref.buildAccepted ? '✓' : '○'} 3. Site Build Accepted
-                                  </span>
-                                </div>
-                              </div>
+                                    {addon.shortName} (+${addon.price})
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
 
-                              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                {!ref.signedUp && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleMarkReferralSignedUp(ref.id, ref.referredBusinessName)
-                                    }
-                                    className="px-3.5 py-2 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-xs transition-colors"
-                                  >
-                                    Mark Signed Up
-                                  </button>
-                                )}
-                                {ref.signedUp && !ref.couponIssued && (
-                                  <button
-                                    type="button"
-                                    data-testid={`owner-accept-build-${ref.id}`}
-                                    onClick={() =>
-                                      handleAcceptReferralBuild(
-                                        ref.id,
-                                        ref.referredBusinessName,
-                                        ref.referralCode
-                                      )
-                                    }
-                                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-sm"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Accept Build &amp; Grant Free Month</span>
-                                  </button>
-                                )}
-                                {ref.couponIssued && (
-                                  <span className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5">
-                                    <Gift className="w-3.5 h-3.5" />
-                                    <span>1-Month Coupon Applied</span>
-                                  </span>
-                                )}
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              Proposal Deliverables &amp; Quote Notes (Shown to Customer)
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={quoteNotesInput}
+                              onChange={(e) => setQuoteNotesInput(e.target.value)}
+                              placeholder="Detail custom quoting rules, mileage math, integrations, or turnaround milestones..."
+                              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-[#070B14]"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="submit"
+                              disabled={sendingQuote}
+                              data-testid="send-proposal-quote-btn"
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              {sendingQuote ? 'Sending...' : 'Send Quote & Proposal Email'}
+                            </button>
+                            {quotePlanId === 'growth_plan' && (
+                              <button
+                                type="button"
+                                data-testid="send-12mo-contract-btn"
+                                onClick={() => handleSendTwelveMonthContract(selectedLead.id)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                              >
+                                <FileSignature className="w-3.5 h-3.5 text-sky-400" />
+                                Send Automated 12-Mo E-Sign Contract
+                              </button>
+                            )}
+                          </div>
+                        </form>
+                      </div>
+
+                      {/* Inquiry Communication Log & Direct Email Reply */}
+                      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+                        <h4 className="text-sm font-extrabold text-[#070B14] flex items-center gap-2">
+                          <Mail className="w-4 h-4 text-[#2563EB]" />
+                          Inquiry &amp; Quote Communications ({selectedLead.communications?.length || 0})
+                        </h4>
+
+                        <form onSubmit={handleSendLeadCommunication} className="space-y-2.5 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                          <input
+                            type="text"
+                            placeholder="Follow-up email subject..."
+                            value={commSubject}
+                            onChange={(e) => setCommSubject(e.target.value)}
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
+                          />
+                          <textarea
+                            rows={2}
+                            placeholder="Write follow-up question or quote update to this lead..."
+                            value={commBody}
+                            onChange={(e) => setCommBody(e.target.value)}
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={sendingComm || !commSubject.trim() || !commBody.trim()}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              Send Communication
+                            </button>
+                          </div>
+                        </form>
+
+                        <div className="space-y-2.5 max-h-72 overflow-y-auto">
+                          {(selectedLead.communications || []).map((c) => (
+                            <div
+                              key={c.id}
+                              className="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-1"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-extrabold text-[#070B14]">{c.subject}</p>
+                                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                                  {c.channel === 'auto_email'
+                                    ? 'Auto-Emailer'
+                                    : c.channel === 'client_action'
+                                    ? 'Client Action'
+                                    : 'Owner Email'}{' '}
+                                  · {c.createdAt}
+                                </span>
                               </div>
+                              <p className="text-xs text-slate-600 whitespace-pre-wrap">{c.body}</p>
+                              {c.to && c.to.includes('@') && (
+                                <a
+                                  href={`mailto:${encodeURIComponent(c.to)}?subject=${encodeURIComponent(
+                                    c.subject
+                                  )}&body=${encodeURIComponent(c.body)}`}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2563EB] hover:underline pt-1"
+                                >
+                                  Open in Mail App →
+                                </a>
+                              )}
                             </div>
                           ))}
                         </div>
-                      )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
-                {/* TAB 5: GATEWAY & REVENUE */}
-                {tab === 'revenue' && (
-                  <div className="space-y-5">
-                    <div className="card-featured-light rounded-2xl overflow-hidden">
-                      <div className="px-6 py-3 bg-[#070B14] flex items-center justify-between text-xs">
-                        <span className="font-bold uppercase tracking-wider text-[#38BDF8]">
-                          Subscription Payment Gateway Ledger
-                        </span>
-                        <span className="font-mono text-emerald-400">
-                          {overview.gatewayMode === 'stripe'
-                            ? 'Stripe Live Connected'
-                            : 'Verified Sandbox Mode'}
+          {/* TAB 4: DIRECT COMMUNICATION LINE & APPROVALS */}
+          {activeTab === 'messages' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-4 bg-white rounded-3xl border border-slate-200 p-4 shadow-sm space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400 px-2 pt-1">
+                  Business Threads ({clients.length})
+                </p>
+                {clients.map((c) => {
+                  const active = selectedThreadClient?.id === c.id;
+                  const threadCount = allMessages.filter((m) => m.clientId === c.id).length;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedThreadClientId(c.id)}
+                      className={`w-full text-left p-3.5 rounded-2xl transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#070B14] text-white'
+                          : 'bg-slate-50 text-[#070B14] hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold truncate">{c.businessName}</p>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400">
+                          {threadCount}
                         </span>
                       </div>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-[#DCE4F0] text-xs text-slate-500 bg-[#F4F7FB]">
-                              <th className="py-3 px-4 font-semibold">Date</th>
-                              <th className="py-3 px-4 font-semibold">Business &amp; Email</th>
-                              <th className="py-3 px-4 font-semibold">Plan</th>
-                              <th className="py-3 px-4 font-semibold">Card</th>
-                              <th className="py-3 px-4 font-semibold text-right">Collected</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#DCE4F0] text-sm">
-                            {overview.transactions.map((tx) => (
-                              <tr key={tx.id} className="hover:bg-[#F4F7FB]">
-                                <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
-                                  {tx.createdAt}
-                                </td>
-                                <td className="py-3.5 px-4">
-                                  <p className="font-bold text-[#070B14]">{tx.businessName}</p>
-                                  <p className="text-xs text-slate-500">{tx.billingEmail}</p>
-                                </td>
-                                <td className="py-3.5 px-4 text-xs text-slate-700">
-                                  <div className="font-semibold whitespace-nowrap">
-                                    {tx.planName}
-                                  </div>
-                                  {tx.selectedAddons && tx.selectedAddons.length > 0 && (
-                                    <div className="text-[11px] font-mono text-[#2563EB] mt-0.5">
-                                      Add-ons: {formatAddonSummary(tx.selectedAddons, 80)}
-                                    </div>
-                                  )}
-                                  <div className="text-slate-500 font-mono mt-0.5 whitespace-nowrap">
-                                    +${tx.monthlyAmount}/mo recurring
-                                  </div>
-                                </td>
-                                <td className="py-3.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                                  {tx.cardBrand} •••• {tx.cardLast4}
-                                </td>
-                                <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-right text-emerald-700 whitespace-nowrap">
-                                  {formatCurrency(tx.amount)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <p className={`text-xs mt-0.5 ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                        {c.domain} · {c.buildAccepted ? 'Build Accepted' : 'In Progress'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm flex flex-col">
+                {selectedThreadClient && (
+                  <>
+                    <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-extrabold text-[#070B14]">
+                          {selectedThreadClient.businessName}
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          {selectedThreadClient.domain} · Direct Client Line
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('clients');
+                            setActiveBusinessId(selectedThreadClient.id);
+                          }}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-[#070B14] hover:border-[#2563EB] cursor-pointer"
+                        >
+                          Open Site CMS
+                        </button>
+                        {!selectedThreadClient.customerAccepted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCentralAcceptAction(selectedThreadClient.id, 'accept_customer')
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Accept Customer
+                          </button>
+                        )}
+                        {!selectedThreadClient.buildAccepted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCentralAcceptAction(selectedThreadClient.id, 'accept_build')
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Accept Build &amp; Launch
+                          </button>
+                        )}
                       </div>
                     </div>
+
+                    <div className="p-6 space-y-3 flex-1 min-h-[320px] max-h-[440px] overflow-y-auto bg-slate-50/40">
+                      {selectedThreadMessages.map((m) => {
+                        const isOwner = m.senderRole === 'owner';
+                        const isSystem = m.senderRole === 'system';
+                        return (
+                          <div
+                            key={m.id}
+                            className={`flex ${
+                              isSystem
+                                ? 'justify-center'
+                                : isOwner
+                                ? 'justify-end'
+                                : 'justify-start'
+                            }`}
+                          >
+                            <div
+                              className={`max-w-lg rounded-2xl px-4 py-3 text-sm ${
+                                isSystem
+                                  ? 'bg-sky-50 border border-sky-200 text-slate-700 text-xs'
+                                  : isOwner
+                                  ? 'bg-[#070B14] text-white'
+                                  : 'bg-white border border-slate-200 text-[#070B14]'
+                              }`}
+                            >
+                              <p className="text-[11px] opacity-75 font-bold mb-1">
+                                {m.senderName} · {m.createdAt}
+                              </p>
+                              <p className="whitespace-pre-wrap">{m.body}</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <form
+                      onSubmit={handleSendCentralDirectMessage}
+                      className="p-4 border-t border-slate-200 bg-white flex gap-3"
+                    >
+                      <input
+                        type="text"
+                        placeholder={`Send a direct message to ${selectedThreadClient.businessName}...`}
+                        value={directReplyText}
+                        onChange={(e) => setDirectReplyText(e.target.value)}
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sendingDirectReply || !directReplyText.trim()}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <Send className="w-4 h-4" />
+                        Send
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: CLIENT FILES & DELIVERABLE UPLOADS */}
+          {activeTab === 'deliverables' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleUploadDeliverable}
+                className="lg:col-span-5 bg-white rounded-3xl border-2 border-[#070B14] overflow-hidden shadow-sm"
+              >
+                <div className="bg-[#070B14] text-white p-5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+                    <FolderUp className="w-3.5 h-3.5" />
+                    Deliver Product to Client Account
+                  </p>
+                  <h2 className="text-lg font-extrabold mt-0.5">Upload Client Design or Bundle</h2>
+                </div>
+                <div className="p-5 space-y-4">
+                  <p className="text-xs text-slate-600">
+                    Upload finished business cards, QR codes, social media bundles, 3D logos, or
+                    flyers. Files appear immediately inside ONLY that client&apos;s{' '}
+                    <strong>My Account → My Files &amp; Products</strong> vault.
+                  </p>
+                  {uploadError && (
+                    <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                      {uploadError}
+                    </p>
+                  )}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Select Business Account *
+                    </label>
+                    <select
+                      data-testid="owner-upload-client-select"
+                      value={uploadClientId}
+                      onChange={(e) => setUploadClientId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white text-[#070B14]"
+                    >
+                      {clients.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.businessName} {c.referralCode ? `(${c.referralCode})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Product Category *
+                    </label>
+                    <select
+                      data-testid="owner-upload-category-select"
+                      value={uploadCategory}
+                      onChange={(e) => setUploadCategory(e.target.value as DeliverableCategory)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white text-[#070B14]"
+                    >
+                      {DELIVERABLE_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Product Title *
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="owner-upload-title"
+                      placeholder="e.g., Spring Instagram Launch Bundle or Print Business Cards"
+                      value={uploadTitle}
+                      onChange={(e) => setUploadTitle(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Choose File (PNG, JPG, WEBP, SVG, PDF, or ZIP · Max 5 MB) *
+                    </label>
+                    <input
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,.svg,.pdf,.zip"
+                      onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                      className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#070B14] file:text-white cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Delivery Notes (Optional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      data-testid="owner-upload-notes"
+                      placeholder="Print specs, sizing, or instructions for your client..."
+                      value={uploadNotes}
+                      onChange={(e) => setUploadNotes(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={uploadingDeliverable}
+                    data-testid="owner-upload-submit"
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-4 h-4" />
+                    {uploadingDeliverable ? 'Uploading...' : 'Upload to Client Account'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-extrabold text-[#070B14]">
+                      Uploaded Client Products ({filteredDeliverables.length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Each file is strictly isolated to its assigned business account.
+                    </p>
+                  </div>
+                  <select
+                    value={deliverableFilterClient}
+                    onChange={(e) => setDeliverableFilterClient(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-[#070B14]"
+                  >
+                    <option value="all">All Businesses</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.businessName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {filteredDeliverables.length === 0 ? (
+                  <p className="text-sm text-slate-500 py-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                    No client add-on files uploaded yet. Upload a business card design, QR pack, or
+                    social bundle on the left.
+                  </p>
+                ) : (
+                  <div className="space-y-3" data-testid="owner-deliverables-list">
+                    {filteredDeliverables.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-start justify-between gap-4 p-4 rounded-2xl border border-slate-200"
+                      >
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          {isPreviewableImageMime(item.mimeType) ? (
+                            <img
+                              src={item.fileUrl}
+                              alt={item.title}
+                              className="w-14 h-12 rounded-xl object-cover bg-[#070B14] border border-slate-200 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-14 h-12 rounded-xl bg-[#070B14] text-sky-400 flex items-center justify-center shrink-0">
+                              <FolderUp className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#070B14]">{item.title}</p>
+                            <p className="text-xs text-slate-600">
+                              Client: <strong>{item.clientName}</strong> · Code{' '}
+                              <span className="font-mono font-bold">{item.referralCode}</span> ·{' '}
+                              {getDeliverableCategoryLabel(item.category)}
+                            </p>
+                            <p className="text-[11px] font-mono text-slate-400">
+                              {item.fileName} · {formatFileSize(item.fileSizeBytes)} · {item.createdAt}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <a
+                            href={`${item.fileUrl}?download=1&name=${encodeURIComponent(item.fileName)}`}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-[#070B14] hover:border-[#2563EB]"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteDeliverable(item.id)}
+                            className="p-2 rounded-xl border border-slate-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
-              </>
-            )
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: REFERRALS & 50%-OFF MAINTENANCE REWARDS */}
+          {activeTab === 'referrals' && (
+            <div className="space-y-5">
+              <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+                <h2 className="text-lg font-extrabold text-[#070B14]">
+                  Client Referral Rewards — 50% OFF a Month of Maintenance ($25 instead of $50)
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Referrers earn a 50%-off maintenance coupon (<code>MAINT50-XXXX</code>) ONLY after
+                  their referred customer submits a quote with their code, signs up, and has their
+                  site build accepted by you.
+                </p>
+              </div>
+
+              {referrals.length === 0 ? (
+                <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center space-y-2">
+                  <Gift className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700">No tracked referrals yet</p>
+                  <p className="text-xs text-slate-500">
+                    When a new lead submits a quote using a client&apos;s referral code (e.g.,{' '}
+                    <code>MA1900</code>), it appears here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {referrals.map((ref) => (
+                    <div
+                      key={ref.id}
+                      className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4"
+                    >
+                      <div>
+                        <p className="text-sm font-extrabold text-[#070B14]">
+                          {ref.referredBusinessName}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Referrer Code: <strong className="font-mono">{ref.referralCode}</strong> ·{' '}
+                          {ref.createdAt}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!ref.signedUp && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleMarkReferralSignedUp(ref.id, ref.referredBusinessName)
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                          >
+                            1. Mark Signed Up
+                          </button>
+                        )}
+                        {ref.signedUp && !ref.couponIssued && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAcceptReferralBuild(ref.id, ref.referredBusinessName)
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Accept Build &amp; Grant 50% Off Month
+                          </button>
+                        )}
+                        {ref.couponIssued && (
+                          <span className="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                            50% Off Coupon Issued
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {coupons.length > 0 && (
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-3">
+                  <h3 className="text-sm font-extrabold text-[#070B14]">
+                    Issued 50%-Off Maintenance Coupons ({coupons.length})
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {coupons.map((c) => (
+                      <div
+                        key={c.id}
+                        className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between"
+                      >
+                        <div>
+                          <p className="text-sm font-mono font-extrabold text-[#070B14]">{c.code}</p>
+                          <p className="text-xs text-slate-500">
+                            For {c.referralCode} · 50% off ($25 vs $50) · {c.referredBusinessName}
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-[#2563EB]">
+                          {c.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 7: GATEWAY & REVENUE */}
+          {activeTab === 'revenue' && (
+            <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#070B14]">
+                    Gateway &amp; Revenue Ledger ({transactions.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Mode: <strong className="uppercase">{overview?.gatewayMode || 'sandbox'}</strong> ·
+                    Maintenance simplified to flat ${MAINTENANCE_MONTHLY_RATE}/mo across all plans
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2.5">
+                {transactions.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="text-sm font-extrabold text-[#070B14]">{tx.businessName}</p>
+                      <p className="text-xs text-slate-500">
+                        {tx.planName} · {tx.billingEmail} · {tx.cardBrand} •••• {tx.cardLast4} ·{' '}
+                        {tx.createdAt}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-mono font-extrabold text-[#070B14]">
+                        {formatCurrency(tx.amount)} paid
+                      </p>
+                      <p className="text-xs font-mono text-emerald-700">
+                        {formatCurrency(tx.monthlyAmount)}/mo recurring
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </main>
       </div>
 
-      {/* ADD CLIENT BUILD MODAL */}
-      {addClientOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-client-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B14]/80 backdrop-blur-sm overflow-y-auto"
-        >
+      {/* ADD BUSINESS MODAL */}
+      {showAddClient && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleAddClient}
-            noValidate
-            className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-[#DCE4F0] overflow-hidden my-8"
+            className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
           >
-            <div className="px-6 py-4 bg-[#070B14] flex items-center justify-between text-white border-b border-[#1E293B]">
-              <h2 id="add-client-title" className="font-display font-bold text-lg">
-                Add New Client Build
-              </h2>
+            <div className="bg-[#070B14] text-white px-6 py-4 flex items-center justify-between">
+              <h3 className="text-base font-extrabold">Add New Business &amp; Site Portal</h3>
               <button
                 type="button"
-                aria-label="Close add client dialog"
-                onClick={() => setAddClientOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                onClick={() => setShowAddClient(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-3.5 max-h-[80vh] overflow-y-auto">
               {cliError && (
-                <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+                <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                   {cliError}
-                </div>
+                </p>
               )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label htmlFor="cli-biz" className="block text-xs font-bold text-slate-700 mb-1">
-                    Business Name *
-                  </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Business Name *</label>
                   <input
-                    id="cli-biz"
                     type="text"
-                    required
                     value={cliBiz}
                     onChange={(e) => setCliBiz(e.target.value)}
-                    placeholder="e.g., Lumiere MedSpa or Precision Auto"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    placeholder="e.g., Canyon Peak Detailing"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
                 <div>
-                  <label htmlFor="cli-city" className="block text-xs font-bold text-slate-700 mb-1">
-                    City &amp; State *
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Owner / Contact Name</label>
                   <input
-                    id="cli-city"
                     type="text"
-                    required
+                    value={cliContactName}
+                    onChange={(e) => setCliContactName(e.target.value)}
+                    placeholder="Jordan Vance"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Base City *</label>
+                  <input
+                    type="text"
                     value={cliCity}
                     onChange={(e) => setCliCity(e.target.value)}
-                    placeholder="Draper, UT"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    placeholder="Salt Lake City, UT"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label htmlFor="cli-trade" className="block text-xs font-bold text-slate-700 mb-1">
-                    Business Type
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={cliEmail}
+                    onChange={(e) => setCliEmail(e.target.value)}
+                    placeholder="owner@business.com"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone</label>
+                  <input
+                    type="text"
+                    value={cliPhone}
+                    onChange={(e) => setCliPhone(e.target.value)}
+                    placeholder="(801) 555-0199"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Industry</label>
                   <select
-                    id="cli-trade"
                     value={cliTrade}
                     onChange={(e) => setCliTrade(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                   >
-                    {BUSINESS_TYPE_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
+                    {BUSINESS_TYPE_OPTIONS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="cli-plan" className="block text-xs font-bold text-slate-700 mb-1">
-                    Subscription Tier
-                  </label>
-                  <select
-                    id="cli-plan"
-                    value={cliPlan}
-                    onChange={(e) => setCliPlan(e.target.value as PlanId)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                  >
-                    <option value="growth_plan">Zero-Down Growth ($150 + $149/mo)</option>
-                    <option value="outright_build">Outright Build ($1,200 + $50/mo)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="block text-xs font-bold text-slate-700">
-                  Day-One Launch Package Add-Ons
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {PACKAGE_ADDONS.map((addon) => {
-                    const checked = cliAddons.includes(addon.id);
-                    return (
-                      <label
-                        key={addon.id}
-                        htmlFor={`cli-addon-${addon.id}`}
-                        className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border cursor-pointer text-xs transition-colors ${
-                          checked
-                            ? 'bg-blue-50/80 border-[#2563EB] text-[#070B14]'
-                            : 'bg-[#F4F7FB] border-[#DCE4F0] text-slate-700'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <input
-                            id={`cli-addon-${addon.id}`}
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleCliAddon(addon.id)}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] shrink-0"
-                          />
-                          <span className="font-semibold truncate">{addon.shortName}</span>
-                        </span>
-                        <span className="font-mono font-bold text-[#2563EB] shrink-0">
-                          +${addon.price}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label htmlFor="cli-domain" className="block text-xs font-bold text-slate-700 mb-1">
-                    Custom Domain
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Domain</label>
                   <input
-                    id="cli-domain"
                     type="text"
                     value={cliDomain}
                     onChange={(e) => setCliDomain(e.target.value)}
-                    placeholder="yourbusiness.site"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm font-mono text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    placeholder="canyonpeak.site"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
-                <div>
-                  <label htmlFor="cli-contact" className="block text-xs font-bold text-slate-700 mb-1">
-                    Owner Contact
-                  </label>
-                  <input
-                    id="cli-contact"
-                    type="text"
-                    value={cliContact}
-                    onChange={(e) => setCliContact(e.target.value)}
-                    placeholder="(801) 555-0190"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                  />
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Plan</label>
+                  <select
+                    value={cliPlan}
+                    onChange={(e) => setCliPlan(e.target.value as PlanId)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    <option value="growth_plan">{PLANS.growth_plan.name} ($150 + $149/mo · 12-Mo → $50/mo)</option>
+                    <option value="outright_build">{PLANS.outright_build.name} ($1,200 · 1st Mo Free → $50/mo)</option>
+                  </select>
                 </div>
               </div>
-
-              <div>
-                <label htmlFor="cli-notes" className="block text-xs font-bold text-slate-700 mb-1">
-                  Build Notes
-                </label>
-                <textarea
-                  id="cli-notes"
-                  rows={2}
-                  value={cliNotes}
-                  onChange={(e) => setCliNotes(e.target.value)}
-                  placeholder="Custom 1-hr/2-hr time blocks, packages, or intake notes..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAddClientOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-xs font-bold text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs"
-                >
-                  Save Client Build
-                </button>
-              </div>
+              <textarea
+                rows={2}
+                value={cliNotes}
+                onChange={(e) => setCliNotes(e.target.value)}
+                placeholder="Build notes or custom intake requirements..."
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-bold cursor-pointer"
+              >
+                Create Business &amp; Open Site Portal
+              </button>
             </div>
           </form>
         </div>
       )}
     </div>
   );
-}
+};

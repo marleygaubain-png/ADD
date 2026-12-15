@@ -7,8 +7,10 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   Eye,
   FileArchive,
+  FileSignature,
   FileText,
   FolderDown,
   Gift,
@@ -16,9 +18,11 @@ import {
   Link2,
   LogOut,
   Menu,
+  MessageSquare,
   PackagePlus,
   Phone,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -44,6 +48,8 @@ import {
   isPreviewableImageMime,
 } from '../lib/deliverables';
 import {
+  MAINTENANCE_REWARD_DISCOUNTED_PRICE,
+  MAINTENANCE_REWARD_DISCOUNT_PERCENT,
   computeRewardsSummary,
   determineRedemptionMode,
   generateClientReferralCode,
@@ -53,6 +59,8 @@ import type {
   ClientDeliverable,
   DashboardTab,
   DeliverableCategory,
+  DigitalContract,
+  DirectMessage,
   InvoiceRecord,
   MaintenanceCoupon,
   PlanId,
@@ -69,12 +77,17 @@ interface DashboardProps {
   subscription: SubscriptionRecord | null;
   invoices: InvoiceRecord[];
   deliverables: ClientDeliverable[];
+  directMessages: DirectMessage[];
+  clientContracts: DigitalContract[];
   referralCode: string;
   referrals: ReferralRecord[];
   coupons: MaintenanceCoupon[];
   onRedeemCoupon: (couponId: string, requestNote?: string) => Promise<MaintenanceCoupon>;
   onRefreshRewards: () => Promise<void>;
   onRefreshDeliverables: () => Promise<void>;
+  onRefreshMessages: () => Promise<void>;
+  onSendClientMessage: (body: string) => Promise<void>;
+  onOpenProposal: (token: string) => void;
   onUpdateProfileAndPhone: (params: {
     displayName: string;
     phoneNumber: string;
@@ -100,12 +113,17 @@ export function Dashboard({
   subscription,
   invoices,
   deliverables,
+  directMessages,
+  clientContracts,
   referralCode,
   referrals,
   coupons,
   onRedeemCoupon,
   onRefreshRewards,
   onRefreshDeliverables,
+  onRefreshMessages,
+  onSendClientMessage,
+  onOpenProposal,
   onUpdateProfileAndPhone,
   onBackToSite,
   onSignOut,
@@ -121,6 +139,11 @@ export function Dashboard({
   const [categoryFilter, setCategoryFilter] = useState<DeliverableCategory | 'all'>('all');
   const [previewItem, setPreviewItem] = useState<ClientDeliverable | null>(null);
   const [refreshingFiles, setRefreshingFiles] = useState(false);
+
+  // Direct messaging with ADD
+  const [msgDraft, setMsgDraft] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const [refreshingMsgs, setRefreshingMsgs] = useState(false);
 
   // Rewards & referral profile state
   const [copiedCode, setCopiedCode] = useState(false);
@@ -216,17 +239,42 @@ export function Dashboard({
       const redeemed = await onRedeemCoupon(couponId, note);
       if (redeemed.redemptionMode === 'subscription_month_credit') {
         showToast(
-          `Coupon ${redeemed.code} applied! Your next month of Website Maintenance is FREE (active through ${redeemed.validUntil}).`
+          `Coupon ${redeemed.code} applied! Your next month of Website Maintenance is ${MAINTENANCE_REWARD_DISCOUNT_PERCENT}% OFF ($${MAINTENANCE_REWARD_DISCOUNTED_PRICE} instead of $${MAINTENANCE_MONTHLY_RATE}/mo, active through ${redeemed.validUntil}).`
         );
       } else {
         showToast(
-          `One-time Free Maintenance Pass activated (${redeemed.code})! Valid through ${redeemed.validUntil} — no subscription required.`
+          `One-time ${MAINTENANCE_REWARD_DISCOUNT_PERCENT}%-OFF Maintenance Pass activated (${redeemed.code}) — $${MAINTENANCE_REWARD_DISCOUNTED_PRICE} for 30 days through ${redeemed.validUntil} with no subscription required.`
         );
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not redeem maintenance coupon.');
     } finally {
       setRedeemingId(null);
+    }
+  };
+
+  const handleSendDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msgDraft.trim()) return;
+    setSendingMsg(true);
+    try {
+      await onSendClientMessage(msgDraft.trim());
+      setMsgDraft('');
+      showToast('Message sent directly to the ADD Owner Portal.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to send message.');
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
+  const handleRefreshMessagesClick = async () => {
+    setRefreshingMsgs(true);
+    try {
+      await onRefreshMessages();
+      showToast('Synced latest messages with Aubain Design and Digital.');
+    } finally {
+      setRefreshingMsgs(false);
     }
   };
 
@@ -244,7 +292,7 @@ export function Dashboard({
     setRefreshingRewards(true);
     try {
       await onRefreshRewards();
-      showToast('Synced your latest referral status and maintenance coupons.');
+      showToast('Synced your latest referral status and 50%-off maintenance coupons.');
     } finally {
       setRefreshingRewards(false);
     }
@@ -269,6 +317,12 @@ export function Dashboard({
       label: 'My Files & Products',
       icon: FolderDown,
       count: deliverables.length > 0 ? deliverables.length : undefined,
+    },
+    {
+      id: 'messages',
+      label: 'Messages with ADD',
+      icon: MessageSquare,
+      count: directMessages.length > 0 ? directMessages.length : undefined,
     },
     {
       id: 'rewards',
@@ -613,7 +667,7 @@ export function Dashboard({
                 </div>
 
                 <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-slate-500">Free Maintenance Coupons</p>
+                  <p className="text-xs font-semibold text-slate-500">50%-Off Maintenance Coupons</p>
                   <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-emerald-700 mt-1.5">
                     {rewardsSummary.availableCoupons}
                   </p>
@@ -772,8 +826,12 @@ export function Dashboard({
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
                       Share your personal code (First &amp; Last initials + last 4 digits of your
-                      sign-up number). Earn <strong>1 Free Month of Maintenance</strong> for every
-                      accepted referral build.
+                      sign-up number). Earn{' '}
+                      <strong>
+                        {MAINTENANCE_REWARD_DISCOUNT_PERCENT}% OFF a Month of Maintenance ($
+                        {MAINTENANCE_REWARD_DISCOUNTED_PRICE} vs ${MAINTENANCE_MONTHLY_RATE}/mo)
+                      </strong>{' '}
+                      for every accepted referral build.
                     </p>
                     <div className="flex items-center gap-2">
                       <div className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#070B14] text-[#38BDF8] font-mono font-extrabold text-base tracking-wider text-center">
@@ -945,14 +1003,75 @@ export function Dashboard({
                 )}
               </div>
 
-              {/* Website Maintenance Subscription Card (Cancel Anytime on Both Plans) */}
+              {/* Digital 12-Month Service Contract E-Signature Status */}
+              {clientContracts.length > 0 && (
+                <div className="card-light rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                        <FileSignature className="w-3.5 h-3.5" />
+                        <span>Digital 12-Month Service Contract</span>
+                      </p>
+                      <h3 className="font-display font-bold text-lg text-[#070B14] mt-0.5">
+                        Your Executed &amp; Pending Agreements
+                      </h3>
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    {clientContracts.map((dc) => (
+                      <div
+                        key={dc.id}
+                        className="p-4 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-display font-bold text-sm text-[#070B14]">
+                              {dc.planName} ({dc.contractMonths} Months)
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                dc.status === 'signed'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {dc.status === 'signed' ? 'Digitally Signed' : 'Awaiting Signature'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600">
+                            ${dc.monthlyAmount}/mo for {dc.contractMonths} months → then $
+                            {dc.maintenanceMonthlyRate}/mo maintenance until canceled.
+                          </p>
+                          {dc.status === 'signed' && (
+                            <p className="text-[11px] font-mono text-emerald-700">
+                              Signed by {dc.signerName} on {dc.signedAt} · Ref {dc.contractHash}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenProposal(dc.token)}
+                          className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>
+                            {dc.status === 'signed' ? 'View Signed Contract' : 'Review & E-Sign'}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Website Maintenance Subscription Card (Flat $50/mo Cancel Anytime on Both Plans) */}
               {subscription && (
                 <div className="card-light rounded-2xl p-6 space-y-4">
                   <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
                     <div className="space-y-1.5">
                       <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
                         <Wrench className="w-3.5 h-3.5" />
-                        <span>Website Maintenance Subscription · Cancel Anytime</span>
+                        <span>Website Maintenance · Flat ${MAINTENANCE_MONTHLY_RATE}/mo · Cancel Anytime</span>
                       </p>
                       <h3 className="font-display font-bold text-lg text-[#070B14]">
                         {subscription.planId === 'outright_build'
@@ -961,8 +1080,8 @@ export function Dashboard({
                       </h3>
                       <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
                         {subscription.planId === 'outright_build'
-                          ? `Your Outright Build includes Month 1 FREE for bug fixes & adjustments. Keep the optional $${MAINTENANCE_MONTHLY_RATE}/month maintenance subscription active for ongoing updates, hosting & priority support—or cancel anytime with zero lock-in.`
-                          : `Website maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo value) is fully included at no extra cost during your 12-month contract. Once your 12-month term completes on ${contract.endDateLabel}, maintenance automatically continues at just $${POST_CONTRACT_MAINTENANCE_RATE}/month until canceled.`}
+                          ? `Your Outright Build includes Month 1 FREE for bug fixes & adjustments. Keep the optional flat $${MAINTENANCE_MONTHLY_RATE}/month maintenance subscription active for ongoing updates, hosting & priority support—or cancel anytime with zero lock-in.`
+                          : `Website maintenance (flat $${MAINTENANCE_MONTHLY_RATE}/mo across the board) is fully included at no extra cost during your 12-month contract. Once your 12-month term completes on ${contract.endDateLabel}, maintenance automatically continues at $${POST_CONTRACT_MAINTENANCE_RATE}/month until canceled.`}
                       </p>
                     </div>
 
@@ -1387,7 +1506,123 @@ export function Dashboard({
             </div>
           )}
 
-          {/* TAB 5: REWARDS & REFERRALS */}
+          {/* TAB 5: DIRECT MESSAGES WITH ADD */}
+          {activeTab === 'messages' && (
+            <div className="space-y-6" data-testid="client-messages-tab">
+              <div className="card-light rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Direct Communication Line with ADD</span>
+                  </p>
+                  <h2 className="font-display font-extrabold text-xl text-[#070B14]">
+                    Message Aubain Design &amp; Digital Directly
+                  </h2>
+                  <p className="text-xs text-slate-600 max-w-2xl">
+                    Send build notes, photo requests, domain updates, or approval confirmations
+                    directly to Marley in the ADD Owner Portal. You&apos;ll also see notifications
+                    whenever new files or site content are uploaded for {businessName}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRefreshMessagesClick}
+                  disabled={refreshingMsgs}
+                  className="px-4 py-2.5 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-xs inline-flex items-center gap-2 shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingMsgs ? 'animate-spin' : ''}`} />
+                  <span>{refreshingMsgs ? 'Syncing...' : 'Refresh Thread'}</span>
+                </button>
+              </div>
+
+              <div className="card-light rounded-2xl overflow-hidden flex flex-col">
+                <div
+                  data-testid="client-direct-messages-list"
+                  className="p-5 space-y-3 min-h-[260px] max-h-[440px] overflow-y-auto bg-[#F8FAFC]"
+                >
+                  {directMessages.length === 0 ? (
+                    <div className="py-12 text-center space-y-2">
+                      <MessageSquare className="w-9 h-9 text-slate-300 mx-auto" />
+                      <p className="text-sm font-bold text-slate-700">No messages yet</p>
+                      <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                        Say hello below to request content updates, approve your website build, or
+                        coordinate your brand add-ons.
+                      </p>
+                    </div>
+                  ) : (
+                    directMessages.map((msg) => {
+                      const isClient = msg.senderRole === 'client';
+                      const isSystem = msg.senderRole === 'system';
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`p-3.5 rounded-xl border text-xs space-y-1.5 max-w-[88%] ${
+                            isClient
+                              ? 'ml-auto bg-[#2563EB] text-white border-[#1D4ED8]'
+                              : isSystem
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                              : 'bg-white border-[#DCE4F0] text-[#070B14]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <span
+                              className={`font-bold ${
+                                isClient
+                                  ? 'text-blue-100'
+                                  : isSystem
+                                  ? 'text-emerald-800'
+                                  : 'text-[#2563EB]'
+                              }`}
+                            >
+                              {isClient
+                                ? `${msg.senderName} (You)`
+                                : isSystem
+                                ? 'ADD Portal Notification'
+                                : `${msg.senderName} · Aubain Design & Digital`}
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] ${
+                                isClient ? 'text-blue-100' : 'text-slate-400'
+                              }`}
+                            >
+                              {msg.createdAt}
+                            </span>
+                          </div>
+                          <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSendDirectMessage}
+                  className="p-4 bg-white border-t border-[#DCE4F0] flex flex-col sm:flex-row gap-2.5"
+                >
+                  <input
+                    type="text"
+                    aria-label="Message to Aubain Design and Digital"
+                    data-testid="client-direct-msg-input"
+                    value={msgDraft}
+                    onChange={(e) => setMsgDraft(e.target.value)}
+                    placeholder="Write a message to Marley / ADD (e.g., please update our spring hours or approve build)..."
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-[#F4F7FB] border border-slate-300 text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingMsg || !msgDraft.trim()}
+                    data-testid="client-direct-msg-send"
+                    className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{sendingMsg ? 'Sending...' : 'Send to ADD'}</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: REWARDS & REFERRALS (50% OFF A MONTH OF $50/MO MAINTENANCE = $25) */}
           {activeTab === 'rewards' && (
             <div className="space-y-6" data-testid="client-rewards-tab">
               {/* Hero Referral Code + Sign-Up Phone Generator */}
@@ -1398,7 +1633,9 @@ export function Dashboard({
                     <span>ADD Client Referral Rewards Program</span>
                   </span>
                   <span className="font-mono text-emerald-400 font-semibold">
-                    1 Free Month Maintenance Per Accepted Referral
+                    {MAINTENANCE_REWARD_DISCOUNT_PERCENT}% OFF Maintenance ($
+                    {MAINTENANCE_REWARD_DISCOUNTED_PRICE} vs ${MAINTENANCE_MONTHLY_RATE}/mo) Per
+                    Accepted Referral
                   </span>
                 </div>
 
@@ -1406,16 +1643,25 @@ export function Dashboard({
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                     <div className="lg:col-span-7 space-y-3">
                       <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
-                        Refer a Business, Get a Free Month of Maintenance
+                        Refer a Business, Get {MAINTENANCE_REWARD_DISCOUNT_PERCENT}% Off a Month of
+                        Maintenance
                       </h2>
                       <p className="text-sm text-slate-600 leading-relaxed">
                         Send new customers to Aubain Design and Digital with your personal referral
                         code. Your code is built from your{' '}
-                        <strong>First &amp; Last Initials + the last 4 digits of your sign-up phone number</strong>{' '}
-                        (for example, <span className="font-mono font-bold text-[#070B14]">MA1900</span>).
-                        Once your referred customer submits a quote with your code, signs up, and
-                        has their website build accepted, a{' '}
-                        <strong>1-Month Free Maintenance Coupon</strong> is unlocked right here.
+                        <strong>
+                          First &amp; Last Initials + the last 4 digits of your sign-up phone number
+                        </strong>{' '}
+                        (for example,{' '}
+                        <span className="font-mono font-bold text-[#070B14]">MA1900</span>). Once
+                        your referred customer submits a quote with your code, signs up, and has
+                        their website build accepted, a{' '}
+                        <strong>
+                          {MAINTENANCE_REWARD_DISCOUNT_PERCENT}%-OFF Maintenance Coupon ($
+                          {MAINTENANCE_REWARD_DISCOUNTED_PRICE} instead of $
+                          {MAINTENANCE_MONTHLY_RATE}/mo)
+                        </strong>{' '}
+                        is unlocked right here.
                       </p>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
@@ -1429,13 +1675,15 @@ export function Dashboard({
                         <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
                           <p className="font-bold text-[#2563EB]">2. Sign Up &amp; Accept Build</p>
                           <p className="text-slate-600 mt-0.5">
-                            Coupon unlocks once they sign up and their site build is accepted.
+                            50%-off coupon unlocks once they sign up and their site build is
+                            accepted.
                           </p>
                         </div>
                         <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
                           <p className="font-bold text-emerald-800">3. Redeem Anytime</p>
                           <p className="text-emerald-900 mt-0.5">
-                            Use on an active plan OR as a standalone 1-month pass without subscribing.
+                            Use on an active plan ($25 credit) OR as a one-time $25 30-day pass
+                            without subscribing.
                           </p>
                         </div>
                       </div>
@@ -1530,7 +1778,7 @@ export function Dashboard({
               {/* Rewards KPI Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-slate-500">Available Free Months</p>
+                  <p className="text-xs font-semibold text-slate-500">Available 50%-Off Coupons</p>
                   <p
                     data-testid="rewards-available-coupons"
                     className="font-display font-extrabold text-3xl font-mono tabular-nums text-emerald-700 mt-1"
@@ -1538,7 +1786,8 @@ export function Dashboard({
                     {rewardsSummary.availableCoupons}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Ready to redeem anytime (no subscription needed)
+                    Redeem for ${MAINTENANCE_REWARD_DISCOUNTED_PRICE} (vs ${MAINTENANCE_MONTHLY_RATE}
+                    /mo) anytime — no subscription needed
                   </p>
                 </div>
 
@@ -1553,7 +1802,7 @@ export function Dashboard({
                 </div>
 
                 <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-slate-500">Total Free Months Earned</p>
+                  <p className="text-xs font-semibold text-slate-500">Total 50%-Off Months Earned</p>
                   <p className="font-display font-extrabold text-3xl font-mono tabular-nums text-[#2563EB] mt-1">
                     {rewardsSummary.totalMonthsEarned}
                   </p>
@@ -1570,12 +1819,12 @@ export function Dashboard({
                   <div>
                     <h3 className="font-display font-bold text-base text-[#070B14] flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-[#2563EB]" />
-                      <span>Your Free Maintenance Coupons</span>
+                      <span>Your 50%-Off Maintenance Coupons</span>
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {redemptionMode === 'subscription_month_credit'
-                        ? 'You currently have maintenance active — redeeming credits your next billing cycle ($0).'
-                        : 'You are NOT subscribed to maintenance — redeeming activates a one-time 30-day maintenance pass with no recurring billing!'}
+                        ? `You currently have maintenance active — redeeming cuts your next $${MAINTENANCE_MONTHLY_RATE}/mo renewal in half ($${MAINTENANCE_REWARD_DISCOUNTED_PRICE}).`
+                        : `You are NOT subscribed to maintenance — redeeming activates a one-time 30-day maintenance pass for $${MAINTENANCE_REWARD_DISCOUNTED_PRICE} (50% off $${MAINTENANCE_MONTHLY_RATE}) with no recurring billing!`}
                     </p>
                   </div>
                   <button
@@ -1591,15 +1840,19 @@ export function Dashboard({
 
                 {coupons.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">
-                    No free maintenance coupons unlocked yet. Share your code{' '}
+                    No 50%-off maintenance coupons unlocked yet. Share your code{' '}
                     <span className="font-mono font-bold text-[#070B14]">{referralCode}</span> — as
-                    soon as a referred business signs up and accepts their build, your coupon will
-                    appear here.
+                    soon as a referred business signs up and accepts their build, your 50%-off
+                    coupon will appear here.
                   </div>
                 ) : (
                   <div className="divide-y divide-[#DCE4F0]" data-testid="client-coupons-list">
                     {coupons.map((coupon) => {
                       const isAvailable = coupon.status === 'available';
+                      const discountPct =
+                        coupon.discountPercent ?? MAINTENANCE_REWARD_DISCOUNT_PERCENT;
+                      const discountedRate =
+                        coupon.discountedPrice ?? MAINTENANCE_REWARD_DISCOUNTED_PRICE;
                       return (
                         <div
                           key={coupon.id}
@@ -1610,6 +1863,9 @@ export function Dashboard({
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="px-2.5 py-1 rounded-md bg-[#070B14] text-[#38BDF8] font-mono text-xs font-bold">
                                 {coupon.code}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#2563EB] font-mono text-[11px] font-bold">
+                                {discountPct}% OFF · ${discountedRate} (vs ${MAINTENANCE_MONTHLY_RATE})
                               </span>
                               <span
                                 className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${
@@ -1622,7 +1878,7 @@ export function Dashboard({
                               </span>
                             </div>
                             <p className="text-sm font-bold text-[#070B14]">
-                              1 Month Free Website Maintenance — Earned from{' '}
+                              {discountPct}% Off 1 Month of Website Maintenance — Earned from{' '}
                               <span className="text-[#2563EB]">{coupon.referredBusinessName}</span>
                             </p>
                             <p className="text-xs text-slate-500">
@@ -1632,8 +1888,8 @@ export function Dashboard({
                                   {' '}
                                   · Redeemed {coupon.redeemedAt} (
                                   {coupon.redemptionMode === 'standalone_one_time_pass'
-                                    ? 'One-Time 30-Day Pass — No Subscription Required'
-                                    : 'Credited to Active Maintenance Plan'}
+                                    ? `One-Time $${discountedRate} 30-Day Pass — No Subscription Required`
+                                    : `50% Credit Applied ($${discountedRate} Next Cycle)`}
                                   {coupon.validUntil ? ` · Active through ${coupon.validUntil}` : ''}
                                   )
                                 </>
@@ -1671,8 +1927,8 @@ export function Dashboard({
                                 {redeemingId === coupon.id
                                   ? 'Applying...'
                                   : redemptionMode === 'standalone_one_time_pass'
-                                  ? 'Redeem 1-Mo Free Pass'
-                                  : 'Apply Free Month'}
+                                  ? `Redeem $${discountedRate} Pass`
+                                  : `Redeem ${discountPct}% Off ($${discountedRate})`}
                               </button>
                             </div>
                           ) : (

@@ -74,8 +74,8 @@ export function computeContractProgress(
       remainingSummary: 'No Contract Lock-In · 100% Owned',
       postContractSummary:
         subscription.maintenanceStatus === 'canceled'
-          ? 'Month 1 bug fixes FREE · Optional $100/mo maintenance currently paused.'
-          : 'Month 1 bug fixes FREE · Optional $100/mo maintenance active (cancel anytime).',
+          ? 'Month 1 bug fixes FREE · Optional $50/mo maintenance currently paused.'
+          : 'Month 1 bug fixes FREE · Optional $50/mo maintenance active (cancel anytime).',
     };
   }
 

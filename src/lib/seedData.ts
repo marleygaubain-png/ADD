@@ -179,9 +179,11 @@ export function createSeedCoupons(
     {
       id: 'cpn_seed_1',
       ownerId,
-      code: 'FREE-MAINT-1042',
+      code: 'MAINT50-1042',
       referralCode,
       referredBusinessName: 'Wasatch Mobile Detailing',
+      discountPercent: 50,
+      discountedPrice: 25,
       status: 'available',
       redemptionMode: 'none',
       createdAt: 'Dec 11, 2026',

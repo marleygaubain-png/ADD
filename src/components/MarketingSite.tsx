@@ -33,7 +33,6 @@ import {
   BUSINESS_TYPE_OPTIONS,
   DAY_ONE_STARTER_ADDONS,
   FOUNDING_CLIENT_LIMIT,
-  FULL_MAINTENANCE_MONTHLY_RATE,
   LAUNCH_DISCOUNT_PERCENT,
   LAUNCH_PROMO_CODE,
   MAINTENANCE_MONTHLY_RATE,
@@ -45,7 +44,13 @@ import {
   formatCurrency,
   validateLeadInput,
 } from '../lib/pricing';
-import { isValidReferralCodeFormat, normalizeReferralCode } from '../lib/rewards';
+import {
+  MAINTENANCE_REWARD_DISCOUNTED_PRICE,
+  MAINTENANCE_REWARD_DISCOUNT_PERCENT,
+  isValidReferralCodeFormat,
+  normalizeReferralCode,
+} from '../lib/rewards';
+import { estimateInquiryQuote } from '../lib/quoteAutomation';
 import type {
   AddonId,
   BookingEngineConfig,
@@ -64,11 +69,11 @@ const ADDON_ICONS: Record<AddonId, typeof Zap> = {
   priority_turnaround: Zap,
 };
 
-const HERO_QUICK_ADDON_IDS: AddonId[] = [
-  'logo_3d',
-  'business_cards',
-  'google_business_seo',
-  'priority_turnaround',
+const TARGET_TIMELINE_OPTIONS = [
+  'Within 2 Weeks (Standard Launch)',
+  'ASAP — Priority (< 2 Weeks)',
+  'Within 30 Days',
+  'Planning Ahead (1–2 Months)',
 ];
 
 interface MarketingSiteProps {
@@ -83,12 +88,28 @@ interface MarketingSiteProps {
   ) => void;
   onSubmitLead: (lead: {
     businessName: string;
+    contactName?: string;
+    email?: string;
+    phone?: string;
     trade: string;
     baseCity: string;
     contact: string;
+    planId?: PlanId;
     preferredPlan: string;
+    selectedAddons?: AddonId[];
+    scopeDetails?: string;
+    currentWebsite?: string;
+    targetTimeline?: string;
     referralCode?: string;
-  }) => Promise<void>;
+  }) => Promise<{
+    ok: boolean;
+    id?: string;
+    proposalToken?: string;
+    estimatedSetup?: number;
+    estimatedMonthly?: number;
+    referralTracked?: boolean;
+    autoEmailSent?: boolean;
+  } | void>;
   onSimulateBookingToWorkspace?: (payload: {
     packageName: string;
     vehicleOrJob: string;
@@ -119,21 +140,31 @@ export function MarketingSite({
   const [includeMaintenance, setIncludeMaintenance] = useState<boolean>(true);
   const [copiedLaunchCode, setCopiedLaunchCode] = useState(false);
   const [bizName, setBizName] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [bizEmail, setBizEmail] = useState('');
+  const [bizPhone, setBizPhone] = useState('');
   const [bizTrade, setBizTrade] = useState(BUSINESS_TYPE_OPTIONS[0]);
   const [customBizTrade, setCustomBizTrade] = useState('');
   const [bizCity, setBizCity] = useState('');
-  const [bizContact, setBizContact] = useState('');
+  const [bizWebsite, setBizWebsite] = useState('');
+  const [bizTimeline, setBizTimeline] = useState(TARGET_TIMELINE_OPTIONS[0]);
+  const [bizScope, setBizScope] = useState('');
   const [referralCodeInput, setReferralCodeInput] = useState('');
   const [leadAddons, setLeadAddons] = useState<AddonId[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedPreview, setSubmittedPreview] = useState<{
     bizName: string;
+    contactName: string;
     bizTrade: string;
     bizCity: string;
     bizContact: string;
     referralCode?: string;
     leadAddons: AddonId[];
+    estimatedSetup: number;
+    estimatedMonthly: number;
+    proposalToken?: string;
+    autoEmailSent?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -180,14 +211,19 @@ export function MarketingSite({
   const resolvedTrade =
     bizTrade === 'Other Business Type' ? customBizTrade.trim() || 'Other Business Type' : bizTrade;
 
+  const inquiryEstimate = estimateInquiryQuote({
+    planId: heroPlanTab,
+    addonIds: leadAddons,
+  });
+
   const basePreferredPlanLabel =
     heroPlanTab === 'outright_build'
-      ? 'Outright Build ($1,200 · 1st Mo Free → Opt. $100/mo)'
-      : 'Growth Plan ($150 + $149/mo · 12-Mo → $50/mo)';
+      ? `Outright Build ($1,200 · 1st Mo Free → Opt. $${MAINTENANCE_MONTHLY_RATE}/mo)`
+      : `Growth Plan ($150 + $149/mo · 12-Mo → $${POST_CONTRACT_MAINTENANCE_RATE}/mo)`;
   const leadAddonSummary = formatAddonSummary(leadAddons, 58);
   const preferredPlanLabel = (
     leadAddonSummary ? `${basePreferredPlanLabel} + ${leadAddonSummary}` : basePreferredPlanLabel
-  ).slice(0, 120);
+  ).slice(0, 140);
 
   const handleLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,14 +232,15 @@ export function MarketingSite({
       setFormError('Describe your business type (at least 2 characters).');
       return;
     }
+    const combinedContact = [bizEmail.trim(), bizPhone.trim()].filter(Boolean).join(' · ');
     const check = validateLeadInput({
       businessName: bizName,
       trade: resolvedTrade,
       baseCity: bizCity,
-      contact: bizContact,
+      contact: combinedContact,
     });
     if (!check.valid) {
-      setFormError(check.error || 'Please complete all required fields.');
+      setFormError(check.error || 'Please complete Business Name, City, and Email or Phone.');
       return;
     }
 
@@ -217,24 +254,37 @@ export function MarketingSite({
 
     setSubmitting(true);
     try {
-      await onSubmitLead({
+      const result = await onSubmitLead({
         businessName: bizName.trim(),
+        contactName: contactName.trim() || undefined,
+        email: bizEmail.trim() || undefined,
+        phone: bizPhone.trim() || undefined,
         trade: resolvedTrade,
         baseCity: bizCity.trim(),
-        contact: bizContact.trim(),
+        contact: combinedContact,
+        planId: heroPlanTab,
         preferredPlan: preferredPlanLabel,
+        selectedAddons: leadAddons,
+        scopeDetails: bizScope.trim() || undefined,
+        currentWebsite: bizWebsite.trim() || undefined,
+        targetTimeline: bizTimeline,
         referralCode: normalizedRef || undefined,
       });
       setSubmittedPreview({
         bizName: bizName.trim(),
+        contactName: contactName.trim() || bizName.trim(),
         bizTrade: resolvedTrade,
         bizCity: bizCity.trim(),
-        bizContact: bizContact.trim(),
+        bizContact: combinedContact,
         referralCode: normalizedRef || undefined,
         leadAddons,
+        estimatedSetup: result?.estimatedSetup ?? inquiryEstimate.estimatedSetup,
+        estimatedMonthly: result?.estimatedMonthly ?? inquiryEstimate.estimatedMonthly,
+        proposalToken: result?.proposalToken,
+        autoEmailSent: result?.autoEmailSent ?? true,
       });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to submit preview request.');
+      setFormError(err instanceof Error ? err.message : 'Unable to submit detailed quote inquiry.');
     } finally {
       setSubmitting(false);
     }
@@ -616,16 +666,12 @@ export function MarketingSite({
                         <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                           <Wrench className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                           <span>
-                            Website Maintenance (
-                            <span className="line-through text-emerald-700/70">
-                              ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
-                            </span>{' '}
-                            ${MAINTENANCE_MONTHLY_RATE}/mo value) INCLUDED
+                            Website Maintenance (Flat ${MAINTENANCE_MONTHLY_RATE}/mo) INCLUDED
                           </span>
                         </p>
                         <p className="text-xs text-emerald-800 leading-relaxed">
                           Included for all 12 contract months. Once your 12-month contract ends,
-                          maintenance continues at just{' '}
+                          maintenance continues at flat{' '}
                           <strong className="font-mono">
                             ${POST_CONTRACT_MAINTENANCE_RATE}/month
                           </strong>{' '}
@@ -734,19 +780,15 @@ export function MarketingSite({
                         <p className="text-xs font-bold text-[#070B14] flex items-center gap-1.5">
                           <Wrench className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                           <span>
-                            First Month FREE Bug Fixes + Optional{' '}
-                            <span className="line-through text-slate-400 font-normal">
-                              ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
-                            </span>{' '}
-                            ${MAINTENANCE_MONTHLY_RATE}/mo Maintenance
+                            First Month FREE Bug Fixes + Optional ${MAINTENANCE_MONTHLY_RATE}/mo
+                            Maintenance
                           </span>
                         </p>
                         <p className="text-xs text-slate-700 leading-relaxed">
                           Month 1 after launch is <strong>FREE</strong> for bug fixes &amp;
-                          adjustments. Add optional{' '}
+                          adjustments. Add optional flat{' '}
                           <strong className="font-mono">${MAINTENANCE_MONTHLY_RATE}/month</strong>{' '}
-                          (25% off regular ${FULL_MAINTENANCE_MONTHLY_RATE}/mo) ongoing Website
-                          Maintenance—cancel anytime.
+                          Website Maintenance across the board—cancel anytime.
                         </p>
                       </div>
 
@@ -797,23 +839,18 @@ export function MarketingSite({
                   <div className="flex flex-wrap items-center gap-2">
                     <Wrench className="w-4 h-4 text-[#2563EB] shrink-0" />
                     <h3 className="font-display font-bold text-base text-[#070B14]">
-                      Optional Website Maintenance Subscription (
-                      <span className="line-through text-slate-400 font-mono font-normal">
-                        ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
-                      </span>{' '}
+                      Simplified Website Maintenance Subscription (Flat{' '}
                       <span className="font-mono text-[#070B14]">${MAINTENANCE_MONTHLY_RATE}/mo</span>{' '}
-                      · 25% OFF w/ {LAUNCH_PROMO_CODE} · Cancel Anytime)
+                      Across the Board · Cancel Anytime)
                     </h3>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-3xl">
-                    Available on both plans with zero lock-in: <strong>Upfront Build</strong> gets{' '}
+                    Flat <strong className="font-mono">${MAINTENANCE_MONTHLY_RATE}/mo</strong> on
+                    both plans with zero lock-in: <strong>Upfront Build</strong> gets{' '}
                     <strong>Month 1 FREE</strong> for bug fixes, then optional{' '}
-                    <span className="line-through text-slate-400 font-mono">
-                      ${FULL_MAINTENANCE_MONTHLY_RATE}/mo
-                    </span>{' '}
                     <strong className="font-mono">${MAINTENANCE_MONTHLY_RATE}/mo</strong> until
                     canceled. <strong>12-Month Growth Plan</strong> includes maintenance all 12
-                    months, then automatically drops to{' '}
+                    months, then continues at{' '}
                     <strong className="font-mono">${POST_CONTRACT_MAINTENANCE_RATE}/mo</strong>{' '}
                     until canceled.
                   </p>
@@ -1109,40 +1146,77 @@ export function MarketingSite({
               </div>
             </section>
 
-            {/* Free 60-Second Custom Preview Request Form */}
+            {/* Detailed Project Quote & Proposal Inquiry (Skip-The-Shop Style) */}
             <section
               id="mockup-form"
               className="py-14 sm:py-16 bg-[#0B1222] text-white border-t border-[#1E293B]"
               aria-labelledby="preview-configurator-heading"
             >
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-                  <div className="lg:col-span-6 space-y-5">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+                  <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
                     <p className="text-xs font-bold uppercase tracking-widest text-[#38BDF8]">
-                      Free 60-Second Interactive Preview · Any Business Type
+                      Detailed Project Quote &amp; Proposal System
                     </p>
                     <h2
                       id="preview-configurator-heading"
                       className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-white leading-tight"
                     >
-                      Want to See Your Brand Live Before Locking a Spot?
+                      Request Your Custom Website Quote &amp; Proposal
                     </h2>
-                    <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl">
-                      Share your business name, industry, and city. We configure a live 60-second
-                      preview with your service tiers, custom 1-hour or 2-hour booking blocks, and
-                      optional Day-One branding add-ons before you spend a dollar.
+                    <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+                      Tell us about your business, custom features, and Day-One add-ons. Your
+                      detailed inquiry goes straight to Marley&apos;s quoting desk with an instant
+                      confirmation email, followed by your interactive proposal &amp; digital
+                      12-month contract e-signature link.
                     </p>
+
+                    <div className="p-5 rounded-2xl bg-[#0F172A] border border-[#1E293B] space-y-3">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#38BDF8]">
+                        Live Estimated Quote Breakdown
+                      </p>
+                      <div className="flex items-baseline justify-between gap-2 pb-2.5 border-b border-white/10">
+                        <span className="text-xs text-slate-300">Selected Launch Plan</span>
+                        <span className="text-sm font-bold text-white">
+                          {inquiryEstimate.planName}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs text-slate-300">Estimated Setup / Deposit</span>
+                        <span
+                          data-testid="inquiry-est-setup"
+                          className="font-mono font-extrabold text-xl text-[#38BDF8]"
+                        >
+                          {formatCurrency(inquiryEstimate.estimatedSetup)}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs text-slate-300">Estimated Monthly</span>
+                        <span
+                          data-testid="inquiry-est-monthly"
+                          className="font-mono font-bold text-base text-emerald-400"
+                        >
+                          {formatCurrency(inquiryEstimate.estimatedMonthly)}/mo
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 pt-1">
+                        {heroPlanTab === 'growth_plan'
+                          ? `12-month contract ($149/mo) with maintenance included, then flat $${POST_CONTRACT_MAINTENANCE_RATE}/mo until canceled. Automated digital e-signature contract unlocks upon proposal acceptance.`
+                          : `100% ownership with Month 1 FREE bug fixes, then optional flat $${MAINTENANCE_MONTHLY_RATE}/mo maintenance (cancel anytime).`}
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="lg:col-span-6">
+                  <div className="lg:col-span-7">
                     <div className="bg-white rounded-2xl border border-[#DCE4F0] shadow-2xl overflow-hidden text-[#070B14]">
                       <div className="bg-[#070B14] px-6 py-4 flex items-center justify-between border-b border-[#1E293B]">
                         <div>
                           <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                            First {FOUNDING_CLIENT_LIMIT} Clients Founding Pricing · Free Preview
+                            First {FOUNDING_CLIENT_LIMIT} Clients Founding Sale · Code{' '}
+                            {LAUNCH_PROMO_CODE} (25% OFF)
                           </p>
                           <h3 className="font-display font-extrabold text-xl text-white mt-0.5">
-                            Configure Your Booking Engine
+                            Detailed Project Quote Inquiry
                           </h3>
                         </div>
                         <CalendarCheck2 className="w-5 h-5 text-[#38BDF8] shrink-0" />
@@ -1150,7 +1224,12 @@ export function MarketingSite({
 
                       <div className="p-6">
                         {!submittedPreview ? (
-                          <form onSubmit={handleLeadSubmit} noValidate className="space-y-4">
+                          <form
+                            onSubmit={handleLeadSubmit}
+                            noValidate
+                            data-testid="detailed-quote-form"
+                            className="space-y-4"
+                          >
                             <div
                               role="tablist"
                               aria-label="Preferred launch plan"
@@ -1193,22 +1272,78 @@ export function MarketingSite({
                               </div>
                             )}
 
-                            <div>
-                              <label
-                                htmlFor="bizName"
-                                className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                              >
-                                Business Name *
-                              </label>
-                              <input
-                                id="bizName"
-                                type="text"
-                                required
-                                value={bizName}
-                                onChange={(e) => setBizName(e.target.value)}
-                                placeholder="e.g., Lumiere MedSpa or Apex Contractors"
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm focus:outline-none focus:border-[#2563EB]"
-                              />
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label
+                                  htmlFor="bizName"
+                                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                                >
+                                  Business Name *
+                                </label>
+                                <input
+                                  id="bizName"
+                                  type="text"
+                                  required
+                                  value={bizName}
+                                  onChange={(e) => setBizName(e.target.value)}
+                                  placeholder="e.g., Canyon Peak Detailing"
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm focus:outline-none focus:border-[#2563EB]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="contactName"
+                                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                                >
+                                  Your Full Name *
+                                </label>
+                                <input
+                                  id="contactName"
+                                  type="text"
+                                  value={contactName}
+                                  onChange={(e) => setContactName(e.target.value)}
+                                  placeholder="e.g., Jordan Vance"
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm focus:outline-none focus:border-[#2563EB]"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label
+                                  htmlFor="bizEmail"
+                                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                                >
+                                  Email Address (for Proposal &amp; E-Sign) *
+                                </label>
+                                <input
+                                  id="bizEmail"
+                                  type="email"
+                                  required
+                                  value={bizEmail}
+                                  onChange={(e) => setBizEmail(e.target.value)}
+                                  placeholder="owner@yourbusiness.com"
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm focus:outline-none focus:border-[#2563EB]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="bizPhone"
+                                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                                >
+                                  Phone Number *
+                                </label>
+                                <input
+                                  id="bizPhone"
+                                  type="tel"
+                                  value={bizPhone}
+                                  onChange={(e) => setBizPhone(e.target.value)}
+                                  placeholder="(801) 555-0199"
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm font-mono focus:outline-none focus:border-[#2563EB]"
+                                />
+                              </div>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1238,7 +1373,7 @@ export function MarketingSite({
                                   htmlFor="bizCity"
                                   className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
                                 >
-                                  City &amp; State *
+                                  City &amp; Service Area *
                                 </label>
                                 <input
                                   id="bizCity"
@@ -1272,67 +1407,74 @@ export function MarketingSite({
                               </div>
                             )}
 
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label
+                                  htmlFor="bizTimeline"
+                                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                                >
+                                  Target Launch Timeline
+                                </label>
+                                <select
+                                  id="bizTimeline"
+                                  value={bizTimeline}
+                                  onChange={(e) => setBizTimeline(e.target.value)}
+                                  className="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] text-sm focus:outline-none focus:border-[#2563EB]"
+                                >
+                                  {TARGET_TIMELINE_OPTIONS.map((t) => (
+                                    <option key={t} value={t}>
+                                      {t}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="bizWebsite"
+                                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                                >
+                                  Current Website / Social (Optional)
+                                </label>
+                                <input
+                                  id="bizWebsite"
+                                  type="text"
+                                  value={bizWebsite}
+                                  onChange={(e) => setBizWebsite(e.target.value)}
+                                  placeholder="e.g., instagram.com/yourshop"
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm focus:outline-none focus:border-[#2563EB]"
+                                />
+                              </div>
+                            </div>
+
                             <div>
                               <label
-                                htmlFor="bizContact"
+                                htmlFor="bizScope"
                                 className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
                               >
-                                Phone, Email, or Social @Handle *
+                                Project Details, Services &amp; Quoting Features Needed
                               </label>
-                              <input
-                                id="bizContact"
-                                type="text"
-                                required
-                                value={bizContact}
-                                onChange={(e) => setBizContact(e.target.value)}
-                                placeholder="(801) 555-0199 or hello@yourbusiness.com"
+                              <textarea
+                                id="bizScope"
+                                rows={3}
+                                value={bizScope}
+                                onChange={(e) => setBizScope(e.target.value)}
+                                placeholder="Describe your service tiers, booking blocks, travel radius math, VIN/intake fields, or anything you want built..."
                                 className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-[#070B14] placeholder-slate-400 text-sm focus:outline-none focus:border-[#2563EB]"
                               />
                             </div>
 
-                            <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-1.5">
-                              <label
-                                htmlFor="bizReferralCode"
-                                className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]"
-                              >
-                                <span className="inline-flex items-center gap-1.5">
-                                  <Gift className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Client Referral Code (Optional)</span>
-                                </span>
-                                <span className="font-mono font-semibold text-emerald-700 normal-case">
-                                  Rewards Program
-                                </span>
-                              </label>
-                              <input
-                                id="bizReferralCode"
-                                data-testid="quote-referral-code-input"
-                                type="text"
-                                value={referralCodeInput}
-                                onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
-                                placeholder="e.g., MA1900 (Initials + last 4 of phone)"
-                                maxLength={24}
-                                className="w-full px-3.5 py-2 rounded-lg bg-white border border-blue-200 text-[#070B14] placeholder-slate-400 text-xs font-mono uppercase focus:outline-none focus:border-[#2563EB]"
-                              />
-                              <p className="text-[11px] text-slate-600 leading-snug">
-                                Referred by an existing ADD client? Enter their code here—once you
-                                sign up and your site build is accepted, they earn{' '}
-                                <strong>1 Free Month of Maintenance</strong>.
-                              </p>
-                            </div>
-
                             <div className="space-y-1.5">
                               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
-                                Day-One Launch Add-Ons (Optional)
+                                Day-One Launch Add-Ons (Optional · 25% OFF)
                               </span>
-                              <div className="grid grid-cols-2 gap-2">
-                                {HERO_QUICK_ADDON_IDS.map((id) => {
-                                  const addon = PACKAGE_ADDONS.find((a) => a.id === id);
-                                  if (!addon) return null;
-                                  const checked = leadAddons.includes(id);
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {PACKAGE_ADDONS.map((addon) => {
+                                  const checked = leadAddons.includes(addon.id);
                                   return (
                                     <label
-                                      key={id}
-                                      htmlFor={`hero-addon-${id}`}
+                                      key={addon.id}
+                                      htmlFor={`hero-addon-${addon.id}`}
                                       className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border cursor-pointer transition-colors text-[11px] ${
                                         checked
                                           ? 'bg-blue-50/80 border-[#2563EB] text-[#070B14]'
@@ -1341,10 +1483,10 @@ export function MarketingSite({
                                     >
                                       <span className="flex items-center gap-1.5 min-w-0">
                                         <input
-                                          id={`hero-addon-${id}`}
+                                          id={`hero-addon-${addon.id}`}
                                           type="checkbox"
                                           checked={checked}
-                                          onChange={() => toggleLeadAddon(id)}
+                                          onChange={() => toggleLeadAddon(addon.id)}
                                           className="h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] shrink-0"
                                         />
                                         <span className="font-semibold truncate">
@@ -1360,44 +1502,93 @@ export function MarketingSite({
                               </div>
                             </div>
 
+                            <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-1.5">
+                              <label
+                                htmlFor="bizReferralCode"
+                                className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Client Referral Code (Optional)</span>
+                                </span>
+                                <span className="font-mono font-semibold text-emerald-700 normal-case">
+                                  50% Off Rewards
+                                </span>
+                              </label>
+                              <input
+                                id="bizReferralCode"
+                                data-testid="quote-referral-code-input"
+                                type="text"
+                                value={referralCodeInput}
+                                onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
+                                placeholder="e.g., MA1900 (Initials + last 4 of phone)"
+                                maxLength={24}
+                                className="w-full px-3.5 py-2 rounded-lg bg-white border border-blue-200 text-[#070B14] placeholder-slate-400 text-xs font-mono uppercase focus:outline-none focus:border-[#2563EB]"
+                              />
+                              <p className="text-[11px] text-slate-600 leading-snug">
+                                Referred by an existing ADD client? Enter their code here—once you
+                                sign up and your site build is accepted, they earn{' '}
+                                <strong>
+                                  {MAINTENANCE_REWARD_DISCOUNT_PERCENT}% OFF a Month of Maintenance
+                                  (${MAINTENANCE_REWARD_DISCOUNTED_PRICE} vs $
+                                  {MAINTENANCE_MONTHLY_RATE}/mo)
+                                </strong>
+                                .
+                              </p>
+                            </div>
+
                             <button
                               type="submit"
                               disabled={submitting}
+                              data-testid="submit-detailed-quote-btn"
                               className="w-full py-3.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2"
                             >
                               <span>
                                 {submitting
-                                  ? 'Sending Preview Request...'
-                                  : 'Send My Free 60-Second Custom Preview'}
+                                  ? 'Submitting Detailed Quote...'
+                                  : `Submit Detailed Quote Inquiry (${formatCurrency(
+                                      inquiryEstimate.estimatedSetup
+                                    )} Est. Setup)`}
                               </span>
                               <Send className="w-4 h-4" />
                             </button>
 
                             <p className="text-center text-xs text-slate-500">
-                              No payment due today. See your brand in a working quote engine first.
+                              No payment due today. Instant inquiry confirmation + custom proposal
+                              sent to your email.
                             </p>
                           </form>
                         ) : (
-                          <div className="text-center py-4 space-y-4" role="status">
+                          <div
+                            className="text-center py-4 space-y-4"
+                            role="status"
+                            data-testid="quote-submitted-confirmation"
+                          >
                             <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 mx-auto">
                               <CheckCircle2 className="w-6 h-6" />
                             </div>
                             <div>
                               <h3 className="font-display font-bold text-xl text-[#070B14]">
-                                Custom Preview Queued for {submittedPreview.bizName}
+                                Detailed Quote Inquiry Received for {submittedPreview.bizName}
                               </h3>
                               <p className="text-slate-600 text-xs sm:text-sm mt-1.5 leading-relaxed">
-                                We are configuring a {submittedPreview.bizTrade} booking engine
-                                around {submittedPreview.bizCity}
-                                {submittedPreview.leadAddons.length > 0
-                                  ? ` (with ${formatAddonSummary(submittedPreview.leadAddons, 80)})`
-                                  : ''}{' '}
-                                and will send your 60-second walkthrough to{' '}
-                                <strong className="text-[#070B14]">
-                                  {submittedPreview.bizContact}
-                                </strong>
-                                .
+                                Thanks, <strong className="text-[#070B14]">{submittedPreview.contactName}</strong>!
+                                Your {submittedPreview.bizTrade} inquiry for{' '}
+                                <strong>{submittedPreview.bizCity}</strong> (Est.{' '}
+                                <span className="font-mono font-bold text-[#070B14]">
+                                  {formatCurrency(submittedPreview.estimatedSetup)} setup
+                                </span>{' '}
+                                ·{' '}
+                                <span className="font-mono font-bold text-[#2563EB]">
+                                  {formatCurrency(submittedPreview.estimatedMonthly)}/mo
+                                </span>
+                                ) is now on Marley&apos;s quoting desk.
                               </p>
+                              {submittedPreview.autoEmailSent && (
+                                <p className="mt-2 text-xs text-emerald-700 font-semibold">
+                                  ✓ Auto-emailer confirmation logged for {submittedPreview.bizContact}.
+                                </p>
+                              )}
                               {submittedPreview.referralCode && (
                                 <p
                                   data-testid="quote-referral-confirmed"
@@ -1409,8 +1600,9 @@ export function MarketingSite({
                                     <span className="font-mono font-bold">
                                       {submittedPreview.referralCode}
                                     </span>{' '}
-                                    attached — unlocks 1 free month of maintenance once your build is
-                                    signed up &amp; accepted.
+                                    attached — unlocks {MAINTENANCE_REWARD_DISCOUNT_PERCENT}% OFF a
+                                    month of maintenance (${MAINTENANCE_REWARD_DISCOUNTED_PRICE} vs
+                                    ${MAINTENANCE_MONTHLY_RATE}/mo) once signed up &amp; accepted.
                                   </span>
                                 </p>
                               )}
@@ -1421,16 +1613,20 @@ export function MarketingSite({
                                 onClick={() => {
                                   setSubmittedPreview(null);
                                   setBizName('');
+                                  setContactName('');
+                                  setBizEmail('');
+                                  setBizPhone('');
                                   setCustomBizTrade('');
                                   setBizCity('');
-                                  setBizContact('');
+                                  setBizWebsite('');
+                                  setBizScope('');
                                   setReferralCodeInput('');
                                   setLeadAddons([]);
                                 }}
                                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8]"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
-                                <span>Submit another business</span>
+                                <span>Submit another inquiry</span>
                               </button>
                               <button
                                 type="button"

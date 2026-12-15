@@ -103,3 +103,7 @@ export function formatFileSize(bytes: number): string {
 export function isValidDeliverableCategory(raw: string): raw is DeliverableCategory {
   return raw in DELIVERABLE_CATEGORY_MAP;
 }
+
+export function getDeliverableCategoryLabel(category: DeliverableCategory): string {
+  return DELIVERABLE_CATEGORY_MAP[category]?.label || 'Deliverable';
+}

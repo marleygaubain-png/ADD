@@ -48,9 +48,9 @@ test('calculateQuoteBreakdown sums package, AI spec add-on, and travel fee accur
   assert.equal(quote.total, 291);
 });
 
-test('calculateCheckoutTotals supports Founding 10 rates, optional $100/mo maintenance (1st mo free upfront, included in 12-mo contract then $50/mo), and add-ons', () => {
+test('calculateCheckoutTotals supports Founding 10 rates, flat $50/mo maintenance across the board (1st mo free upfront, included in 12-mo contract then $50/mo), and add-ons', () => {
   assert.equal(FOUNDING_CLIENT_LIMIT, 10);
-  assert.equal(MAINTENANCE_MONTHLY_RATE, 100);
+  assert.equal(MAINTENANCE_MONTHLY_RATE, 50);
   assert.equal(POST_CONTRACT_MAINTENANCE_RATE, 50);
   assert.equal(PRIORITY_TURNAROUND_FEE, 150);
 
@@ -75,17 +75,17 @@ test('calculateCheckoutTotals supports Founding 10 rates, optional $100/mo maint
   assert.equal(growthNoPostMaintenance.maintenanceStatus, 'canceled');
   assert.equal(growthNoPostMaintenance.maintenanceMonthlyAmount, 0);
 
-  // Upfront Outright Build: Month 1 FREE for bug fixes -> optional $100/mo maintenance (cancel anytime)
+  // Upfront Outright Build: Month 1 FREE for bug fixes -> optional $50/mo maintenance (cancel anytime)
   const outrightWithMaintenance = calculateCheckoutTotals({
     planId: 'outright_build',
     priorityTurnaround: true,
     includeMaintenance: true,
   });
   assert.equal(outrightWithMaintenance.dueToday, 750);
-  assert.equal(outrightWithMaintenance.monthlyAmount, 100);
+  assert.equal(outrightWithMaintenance.monthlyAmount, 50);
   assert.equal(outrightWithMaintenance.maintenanceStatus, 'active');
   assert.equal(outrightWithMaintenance.maintenanceFirstMonthFree, true);
-  assert.equal(outrightWithMaintenance.maintenanceMonthlyAmount, 100);
+  assert.equal(outrightWithMaintenance.maintenanceMonthlyAmount, 50);
 
   const outrightWithoutMaintenance = calculateCheckoutTotals({
     planId: 'outright_build',
@@ -108,17 +108,16 @@ test('calculateCheckoutTotals supports Founding 10 rates, optional $100/mo maint
   assert.equal(priorityGrowthPromo.dueToday, 520);
 });
 
-test('LAUNCH10 promo code represents 25% OFF full regular prices and toggling applyLaunchCode switches between sale and full pricing', () => {
+test('LAUNCH10 promo code represents 25% OFF full regular prices and flat $50/mo maintenance across the board', () => {
   assert.equal(LAUNCH_PROMO_CODE, 'LAUNCH10');
   assert.equal(LAUNCH_DISCOUNT_PERCENT, 25);
-  assert.equal(FULL_MAINTENANCE_MONTHLY_RATE, 133);
+  assert.equal(FULL_MAINTENANCE_MONTHLY_RATE, 50);
 
   // Regular full prices derived from 25% off sale prices
   assert.equal(computeFullPriceFromSale(1200), 1600);
   assert.equal(computeFullPriceFromSale(600), 800);
   assert.equal(computeFullPriceFromSale(150), 200);
   assert.equal(computeFullPriceFromSale(149), 199);
-  assert.equal(computeFullPriceFromSale(100), 133);
   assert.equal(computeFullPriceFromSale(195), 260);
   assert.equal(computeFullPriceFromSale(75), 100);
 
@@ -153,7 +152,7 @@ test('LAUNCH10 promo code represents 25% OFF full regular prices and toggling ap
   assert.equal(growthFull.monthlyAmount, 199);
   assert.equal(growthFull.launchMonthlySavings, 0);
 
-  // Outright build with maintenance: LAUNCH10 vs full price
+  // Outright build with flat $50/mo maintenance: LAUNCH10 vs full price
   const outrightSale = calculateCheckoutTotals({
     planId: 'outright_build',
     includeMaintenance: true,
@@ -162,8 +161,8 @@ test('LAUNCH10 promo code represents 25% OFF full regular prices and toggling ap
   assert.equal(outrightSale.dueToday, 600);
   assert.equal(outrightSale.fullDueToday, 800);
   assert.equal(outrightSale.launchSavingsDueToday, 200);
-  assert.equal(outrightSale.monthlyAmount, 100);
-  assert.equal(outrightSale.fullMonthlyAmount, 133);
+  assert.equal(outrightSale.monthlyAmount, 50);
+  assert.equal(outrightSale.fullMonthlyAmount, 50);
 
   const outrightFull = calculateCheckoutTotals({
     planId: 'outright_build',
@@ -171,8 +170,8 @@ test('LAUNCH10 promo code represents 25% OFF full regular prices and toggling ap
     applyLaunchCode: false,
   });
   assert.equal(outrightFull.dueToday, 800);
-  assert.equal(outrightFull.monthlyAmount, 133);
-  assert.equal(outrightFull.maintenanceMonthlyAmount, 133);
+  assert.equal(outrightFull.monthlyAmount, 50);
+  assert.equal(outrightFull.maintenanceMonthlyAmount, 50);
   assert.equal(outrightFull.launchSavingsDueToday, 0);
 });
 

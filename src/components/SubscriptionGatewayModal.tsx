@@ -670,8 +670,8 @@ export function SubscriptionGatewayModal({
               )}
               {!launchCodeApplied && (
                 <p className="text-[11px] text-amber-700 font-medium">
-                  Showing full regular rates (${FULL_MAINTENANCE_MONTHLY_RATE}/mo maintenance). Enter{' '}
-                  <strong className="font-mono">{LAUNCH_PROMO_CODE}</strong> to restore{' '}
+                  Showing full regular plan rates (maintenance stays flat ${MAINTENANCE_MONTHLY_RATE}/mo).
+                  Enter <strong className="font-mono">{LAUNCH_PROMO_CODE}</strong> to restore{' '}
                   {LAUNCH_DISCOUNT_PERCENT}% OFF!
                 </p>
               )}

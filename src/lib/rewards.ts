@@ -4,8 +4,13 @@ import type {
   ReferralRecord,
   SubscriptionRecord,
 } from '../types';
+import { MAINTENANCE_MONTHLY_RATE } from './pricing';
 
 export const REFERRAL_CODE_REGEX = /^[A-Z0-9-]{4,24}$/;
+export const MAINTENANCE_REWARD_DISCOUNT_PERCENT = 50;
+export const MAINTENANCE_REWARD_DISCOUNTED_PRICE = Math.round(
+  MAINTENANCE_MONTHLY_RATE * (1 - MAINTENANCE_REWARD_DISCOUNT_PERCENT / 100)
+);
 
 export function normalizeReferralCode(raw: string): string {
   return raw
@@ -49,7 +54,6 @@ export function generateClientReferralCode(
   if (phoneDigits.length >= 4) {
     last4 = phoneDigits.slice(-4);
   } else {
-    // Deterministic 4-digit numeric fallback if signup phone hasn't been entered yet
     const seedStr = `${fullName}:${phoneOrFallback}:${fallbackSeed}`;
     let hash = 0;
     for (let i = 0; i < seedStr.length; i += 1) {
@@ -62,11 +66,13 @@ export function generateClientReferralCode(
 }
 
 /**
- * A referral ONLY unlocks a free month of maintenance coupon once BOTH:
+ * A referral ONLY unlocks a 50%-off month of maintenance coupon once BOTH:
  * 1) The referred customer used the code on a quote and signed up (`signedUp`), AND
  * 2) Their website build has been accepted (`buildAccepted`).
  */
-export function canUnlockReferralCoupon(referral: Pick<ReferralRecord, 'signedUp' | 'buildAccepted' | 'couponIssued'>): boolean {
+export function canUnlockReferralCoupon(
+  referral: Pick<ReferralRecord, 'signedUp' | 'buildAccepted' | 'couponIssued'>
+): boolean {
   return Boolean(referral.signedUp && referral.buildAccepted && !referral.couponIssued);
 }
 
@@ -99,7 +105,7 @@ export function redeemMaintenanceCouponRecord(params: {
 }): { ok: true; updated: MaintenanceCoupon } | { ok: false; error: string } {
   const { coupon, subscription, requestNote, now = new Date() } = params;
   if (coupon.status !== 'available') {
-    return { ok: false, error: 'This maintenance coupon has already been redeemed.' };
+    return { ok: false, error: 'This 50%-off maintenance coupon has already been redeemed.' };
   }
 
   const redemptionMode = determineRedemptionMode(subscription);
@@ -114,6 +120,8 @@ export function redeemMaintenanceCouponRecord(params: {
     ok: true,
     updated: {
       ...coupon,
+      discountPercent: MAINTENANCE_REWARD_DISCOUNT_PERCENT,
+      discountedPrice: MAINTENANCE_REWARD_DISCOUNTED_PRICE,
       status: 'redeemed',
       redemptionMode,
       requestNote: (requestNote || '').trim().slice(0, 300) || undefined,
@@ -136,6 +144,8 @@ export function computeRewardsSummary(
     availableCoupons,
     redeemedCoupons,
     totalMonthsEarned: coupons.length,
+    discountPercent: MAINTENANCE_REWARD_DISCOUNT_PERCENT,
+    discountedPrice: MAINTENANCE_REWARD_DISCOUNTED_PRICE,
     pendingReferrals,
     acceptedReferrals,
     totalReferrals: referrals.length,

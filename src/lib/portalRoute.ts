@@ -1,8 +1,8 @@
 import type { MarketingPage } from '../types';
 
 /**
- * Pure URL routing helpers for separating the public multi-page marketing site
- * from the standalone Owner Portal mounted at /#owner.
+ * Pure URL routing helpers for separating the public multi-page marketing site,
+ * the standalone Owner Portal mounted at /#owner, and client proposal/e-sign pages at /#proposal/<token>.
  */
 
 export function isOwnerPortalUrl(hash: string, search = ''): boolean {
@@ -21,6 +21,12 @@ export function isOwnerPortalUrl(hash: string, search = ''): boolean {
     }
   }
   return false;
+}
+
+export function parseProposalTokenFromHash(hash: string): string | null {
+  const cleaned = (hash || '').trim().split('?')[0].replace(/\/+$/, '');
+  const match = cleaned.match(/^#\/?proposal\/([a-zA-Z0-9_-]{6,80})$/i);
+  return match ? match[1] : null;
 }
 
 export function parseMarketingPageFromHash(hash: string): MarketingPage {

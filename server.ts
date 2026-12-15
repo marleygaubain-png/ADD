@@ -12,6 +12,7 @@ import {
   LAUNCH_PROMO_CODE,
   MAINTENANCE_MONTHLY_RATE,
   PACKAGE_ADDONS,
+  PACKAGE_ADDONS_MAP,
   PLANS,
   POST_CONTRACT_MAINTENANCE_RATE,
   PRIORITY_TURNAROUND_FEE,
@@ -38,6 +39,8 @@ import {
   type StoredPasswordHash,
 } from './src/lib/ownerAuth.ts';
 import {
+  MAINTENANCE_REWARD_DISCOUNTED_PRICE,
+  MAINTENANCE_REWARD_DISCOUNT_PERCENT,
   canUnlockReferralCoupon,
   computeOneMonthExpiryDate,
   generateClientReferralCode,
@@ -50,18 +53,35 @@ import {
   isValidDeliverableCategory,
 } from './src/lib/deliverables.ts';
 import { addMonthsToDate, formatShortDate } from './src/lib/contract.ts';
+import {
+  buildTwelveMonthContractTerms,
+  createDefaultEmailAutomationRules,
+  estimateInquiryQuote,
+  isValidSiteMediaCategory,
+  renderEmailTemplate,
+  validateContractSignature,
+} from './src/lib/quoteAutomation.ts';
 import type {
   AddonId,
   AgencyClient,
   ClientBuildStatus,
   ClientDeliverable,
+  ClientSiteContent,
+  ClientSiteMedia,
+  ClientSiteService,
   DeliverableCategory,
+  DigitalContract,
+  DirectMessage,
+  EmailAutomationRule,
+  EmailAutomationTrigger,
   GatewayTransaction,
+  LeadCommunication,
   LeadStatus,
   MaintenanceCoupon,
   PlanId,
   PreviewLead,
   ReferralRecord,
+  SiteMediaCategory,
   TestimonialReview,
 } from './src/types.ts';
 
@@ -71,6 +91,9 @@ const isProduction = process.env.NODE_ENV === 'production';
 const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
 const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
 const stripeClient = stripeSecretKey ? new Stripe(stripeSecretKey) : null;
+
+const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
+const emailFromAddress = process.env.EMAIL_FROM?.trim() || 'quotes@aubaindigital.com';
 
 // Owner Portal server-side credential state (never hardcoded)
 const sessionSecret = process.env.OWNER_SESSION_SECRET?.trim() || crypto.randomBytes(32);
@@ -102,31 +125,37 @@ const PROMO_CODES: Record<
   TRADEPRO: { label: '$25 Off Setup Fee', setupDiscount: 25 },
 };
 
-// In-memory agency records for the Owner Portal (seeded with Skip The Shop L.L.C. flagship build + Demo client account)
+function computeNextBillingDate(): string {
+  const date = new Date();
+  date.setMonth(date.getMonth() + 1);
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function formatToday(): string {
+  return new Date().toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function formatTimestamp(): string {
+  return new Date().toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+// --- OWNER PORTAL PRODUCTION DATA (ZERO EXAMPLES — ONLY SKIP THE SHOP L.L.C. FLAGSHIP) ---
+
 const agencyClients: AgencyClient[] = [
-  {
-    id: 'cli_apex_demo',
-    businessName: 'Apex Auto Care (Demo)',
-    trade: 'Automotive & Repair',
-    city: 'Salt Lake City, UT',
-    domain: 'apexautocare.site',
-    planId: 'growth_plan',
-    planName: 'Zero-Down Growth Plan',
-    monthlyMrr: 149,
-    setupPaid: 570,
-    maintenanceActive: true,
-    maintenanceMonthlyAmount: 50,
-    priorityTurnaround: false,
-    selectedAddons: ['logo_3d', 'business_cards', 'google_business_seo'],
-    status: 'live',
-    contact: '(801) 555-4821',
-    email: 'alex@apexautocare.example',
-    phoneNumber: '(801) 555-4821',
-    referralCode: 'AM4821',
-    ownerId: 'demo_client_01',
-    notes: 'Demo client account (Alex Mercer · Code AM4821). 12-month contract active Aug 15, 2026 – Aug 15, 2027.',
-    createdAt: 'Aug 15, 2026',
-  },
   {
     id: 'cli_skiptheshop',
     businessName: 'Skip The Shop L.L.C.',
@@ -135,109 +164,44 @@ const agencyClients: AgencyClient[] = [
     domain: 'skiptheshop.site',
     planId: 'outright_build',
     planName: 'The Outright Build',
-    monthlyMrr: 100,
+    monthlyMrr: MAINTENANCE_MONTHLY_RATE,
     setupPaid: 1200,
     maintenanceActive: true,
-    maintenanceMonthlyAmount: 100,
+    maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
     priorityTurnaround: false,
     selectedAddons: ['google_business_seo', 'branded_email_domain'],
     status: 'live',
     contact: '(801) 555-1900',
+    contactName: 'Marley Aubain',
     email: 'billing@skiptheshop.site',
     phoneNumber: '(801) 555-1900',
     referralCode: 'MA1900',
     ownerId: 'cli_skiptheshop_owner',
-    notes: '17-digit VIN decoder, 5-mi free / 20-mi driving coverage, Month 1 free bug fixes + $100/mo maintenance active.',
+    notes:
+      'Flagship production build (skiptheshop.site): 17-digit VIN decoder, 5-mi free / 20-mi driving coverage ($3/mi), 1-hr & 2-hr booking blocks, and $50/mo maintenance.',
+    customerAccepted: true,
+    buildAccepted: true,
+    isFlagship: true,
+    contractStatus: 'none',
     createdAt: 'Dec 1, 2026',
   },
-  {
-    id: 'cli_lumiere',
-    businessName: 'Lumiere Aesthetics & MedSpa',
-    trade: 'Salon, Barbershop & MedSpa',
-    city: 'Riverton, UT',
-    domain: 'lumieremedspa.co',
-    planId: 'growth_plan',
-    planName: 'Zero-Down Growth Plan',
-    monthlyMrr: 149,
-    setupPaid: 570,
-    maintenanceActive: true,
-    maintenanceMonthlyAmount: 50,
-    priorityTurnaround: true,
-    selectedAddons: ['logo_3d', 'business_cards', 'priority_turnaround'],
-    status: 'live',
-    contact: '(801) 555-0129',
-    email: 'owner@lumieremedspa.co',
-    phoneNumber: '(801) 555-0129',
-    referralCode: 'CB0129',
-    ownerId: 'cli_lumiere_owner',
-    notes: 'Launched in 8 days with 3D Logo Kit, QR Business Cards, and Priority Turnaround. 12-mo contract (maintenance included → $50/mo after).',
-    createdAt: 'Dec 9, 2026',
-  },
-  {
-    id: 'cli_summit',
-    businessName: 'Summit Advisory & Creative Studio',
-    trade: 'Consulting, Legal & Agency',
-    city: 'Salt Lake City, UT',
-    domain: 'summitadvisory.co',
-    planId: 'growth_plan',
-    planName: 'Zero-Down Growth Plan',
-    monthlyMrr: 149,
-    setupPaid: 275,
-    maintenanceActive: true,
-    maintenanceMonthlyAmount: 50,
-    priorityTurnaround: false,
-    selectedAddons: ['social_launch_kit'],
-    status: 'building',
-    contact: 'hello@summitadvisory.co',
-    email: 'hello@summitadvisory.co',
-    phoneNumber: '(385) 555-3318',
-    referralCode: 'EA3318',
-    ownerId: 'cli_summit_owner',
-    notes: 'Standard 2-week build + Social Launch Kit. Configuring 2-hour workshop blocks before DNS cutover.',
-    createdAt: 'Dec 13, 2026',
-  },
 ];
 
-const ownerLeads: PreviewLead[] = [
-  {
-    id: 'lead_srv_01',
-    ownerId: 'owner',
-    businessName: 'RidgeLine Home & Exterior Services',
-    trade: 'Home & Property Services',
-    baseCity: 'Lakeland, FL',
-    contact: '(863) 555-0188',
-    preferredPlan: 'Outright Build ($1,200 · 1st Mo Free → $100/mo) + 3D Logo Kit, Business Cards',
-    status: 'preview_sent',
-    ownerNotes: 'Sent 60-sec walkthrough video; wants 3D logo + print-ready QR business cards for launch day.',
-    createdAt: 'Dec 13, 2026',
-    updatedAt: 'Dec 14, 2026',
-  },
-  {
-    id: 'lead_srv_02',
-    ownerId: 'owner',
-    businessName: 'Verve Studio Photography',
-    trade: 'Photography, Creative & Events',
-    baseCity: 'South Jordan, UT',
-    contact: '@vervestudioutah',
-    preferredPlan: 'Growth Plan ($150 + $149/mo · 12-Mo → $50/mo) + Priority (< 2 Wks), Social Launch Kit',
-    status: 'new',
-    ownerNotes: 'Needs 1-hr & 2-hr session blocks + Priority Turnaround (< 2 weeks) & Social Launch Kit.',
-    createdAt: 'Dec 14, 2026',
-    updatedAt: 'Dec 14, 2026',
-  },
-];
+// Clean empty inbound leads queue (real leads populate when visitors submit the quote/inquiry or contact forms)
+const ownerLeads: PreviewLead[] = [];
 
+// Revenue ledger starts with only the Flagship Skip The Shop L.L.C. record
 const gatewayTransactions: GatewayTransaction[] = [
   {
-    id: 'tx_1001',
+    id: 'tx_skiptheshop',
     businessName: 'Skip The Shop L.L.C.',
     billingEmail: 'billing@skiptheshop.site',
     planId: 'outright_build',
     planName: 'The Outright Build',
     amount: 1200,
-    monthlyAmount: 100,
+    monthlyAmount: MAINTENANCE_MONTHLY_RATE,
     maintenanceActive: true,
-    maintenanceMonthlyAmount: 100,
+    maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
     priorityTurnaround: false,
     selectedAddons: ['google_business_seo', 'branded_email_domain'],
     cardBrand: 'Visa',
@@ -246,86 +210,115 @@ const gatewayTransactions: GatewayTransaction[] = [
     sessionRef: 'add_sub_skiptheshop01',
     createdAt: 'Dec 1, 2026',
   },
+];
+
+// Clean empty referral & coupon ledgers (real entries populate when referred leads submit quotes)
+const referralRecords: ReferralRecord[] = [];
+const rewardCoupons: MaintenanceCoupon[] = [];
+
+// Configurable Auto-Emailer Rules
+const emailAutomationRules: EmailAutomationRule[] = createDefaultEmailAutomationRules(formatToday());
+
+// Automated 12-Month Digital Contracts
+const digitalContracts: DigitalContract[] = [];
+
+// Direct Owner <-> Client Communication Line
+const directMessages: DirectMessage[] = [
   {
-    id: 'tx_1002',
-    businessName: 'Lumiere Aesthetics & MedSpa',
-    billingEmail: 'owner@lumieremedspa.co',
-    planId: 'growth_plan',
-    planName: 'Zero-Down Growth Plan',
-    amount: 570,
-    monthlyAmount: 149,
-    maintenanceActive: true,
-    maintenanceMonthlyAmount: 50,
-    priorityTurnaround: true,
-    selectedAddons: ['logo_3d', 'business_cards', 'priority_turnaround'],
-    cardBrand: 'Mastercard',
-    cardLast4: '4444',
-    gatewayMode: 'sandbox',
-    sessionRef: 'add_sub_lumiere02',
-    createdAt: 'Dec 9, 2026',
+    id: 'msg_sts_flagship',
+    clientId: 'cli_skiptheshop',
+    clientName: 'Skip The Shop L.L.C.',
+    referralCode: 'MA1900',
+    senderRole: 'system',
+    senderName: 'ADD Portal',
+    body: 'Flagship workspace active for Skip The Shop L.L.C. (skiptheshop.site). Use this channel for direct build updates, content approvals, and client messages.',
+    category: 'build_approval',
+    createdAt: 'Dec 1, 2026, 9:00 AM',
   },
 ];
 
-// Client Referral Rewards & Free Maintenance Coupons (unlocked ONLY after signup + build acceptance)
-const referralRecords: ReferralRecord[] = [
-  {
-    id: 'ref_seed_1',
-    referrerUid: 'demo_client_01',
-    referralCode: 'AM4821',
-    referredBusinessName: 'Wasatch Mobile Detailing',
-    referredContact: '(801) 555-0184',
-    status: 'build_accepted',
-    signedUp: true,
-    buildAccepted: true,
-    couponIssued: true,
-    couponId: 'cpn_seed_1',
-    createdAt: 'Dec 4, 2026',
-    updatedAt: 'Dec 11, 2026',
-  },
-  {
-    id: 'ref_seed_2',
-    referrerUid: 'demo_client_01',
-    referralCode: 'AM4821',
-    referredBusinessName: 'Summit Window & Gutter Co.',
-    referredContact: '(385) 555-0197',
-    status: 'signed_up',
-    signedUp: true,
-    buildAccepted: false,
-    couponIssued: false,
-    createdAt: 'Dec 13, 2026',
-    updatedAt: 'Dec 14, 2026',
-  },
-];
+// Per-Business Site Owner Portal CMS Content (seeded with Skip The Shop L.L.C. flagship)
+const clientSiteContents = new Map<string, ClientSiteContent>();
 
-const rewardCoupons: MaintenanceCoupon[] = [
-  {
-    id: 'cpn_seed_1',
-    ownerId: 'demo_client_01',
-    code: 'FREE-MAINT-1042',
-    referralCode: 'AM4821',
-    referredBusinessName: 'Wasatch Mobile Detailing',
-    status: 'available',
-    redemptionMode: 'none',
-    createdAt: 'Dec 11, 2026',
-  },
-];
+function createDefaultSiteContent(client: AgencyClient): ClientSiteContent {
+  if (client.id === 'cli_skiptheshop') {
+    return {
+      clientId: client.id,
+      heroHeadline: 'Mobile Oil Changes & Maintenance — Right in Your Driveway',
+      heroSubheadline:
+        'Enter your 17-digit VIN for an instant vehicle-matched quote, transparent 5-mile free travel radius, and guaranteed 1-hour or 2-hour arrival windows.',
+      brandTagline: 'Skip The Shop L.L.C. · Herriman & Salt Lake Valley Mobile Auto Care',
+      accentColor: '#2563EB',
+      publicPhone: '(801) 555-1900',
+      publicEmail: 'service@skiptheshop.site',
+      serviceArea: 'Herriman, UT (5 mi free, $3/mi up to 20 mi)',
+      businessHours: 'Mon–Sat · 8:00 AM – 6:00 PM',
+      promoBanner: 'Live VIN-Decoded Pricing — Book Online in 60 Seconds',
+      aboutCopy:
+        'Skip The Shop L.L.C. brings certified full-synthetic maintenance, brake inspections, and multi-point diagnostics straight to your home or office driveway with zero waiting rooms.',
+      services: [
+        {
+          id: 'srv_sts_1',
+          name: 'Full Synthetic Oil & Filter Service',
+          price: 79,
+          durationLabel: '1-Hour Block',
+          description: 'Up to 5 qts full synthetic oil, OEM-spec filter, tire pressure & fluid top-off.',
+        },
+        {
+          id: 'srv_sts_2',
+          name: 'Complete Driveway Maintenance Package',
+          price: 115,
+          durationLabel: '2-Hour Block',
+          description: 'Full synthetic oil service, cabin/engine air filter check, battery test & 15-pt inspection.',
+        },
+      ],
+      media: [],
+      updatedAt: 'Dec 1, 2026',
+    };
+  }
 
-// Owner-uploaded Client Deliverables (stored cleanly on disk in uploads/deliverables/, metadata in memory)
+  return {
+    clientId: client.id,
+    heroHeadline: `${client.businessName} — Instant Quotes & Online Booking`,
+    heroSubheadline: `Serving ${client.city} with transparent pricing and easy online scheduling powered by Aubain Design and Digital.`,
+    brandTagline: `${client.businessName} · ${client.trade}`,
+    accentColor: '#2563EB',
+    publicPhone: client.phoneNumber || client.contact || '',
+    publicEmail: client.email || '',
+    serviceArea: client.city,
+    businessHours: 'Mon–Fri · 9:00 AM – 5:00 PM',
+    promoBanner: 'Book online in under 60 seconds with transparent upfront pricing.',
+    aboutCopy: `${client.businessName} provides trusted ${client.trade.toLowerCase()} across ${client.city}.`,
+    services: [
+      {
+        id: `srv_${crypto.randomBytes(3).toString('hex')}`,
+        name: 'Standard Service Package',
+        price: 99,
+        durationLabel: '1-Hour Block',
+        description: 'Core service package tailored to your customer intake workflow.',
+      },
+    ],
+    media: [],
+    updatedAt: formatToday(),
+  };
+}
+
+clientSiteContents.set('cli_skiptheshop', createDefaultSiteContent(agencyClients[0]));
+
+// File Storage Directories (binary files stored safely outside Firestore)
 const DELIVERABLES_DIR = path.resolve(process.cwd(), 'uploads', 'deliverables');
+const SITE_MEDIA_DIR = path.resolve(process.cwd(), 'uploads', 'site-media');
 
-function ensureSeedDeliverableFiles() {
+function ensureStorageDirsAndDemoAssets() {
   fs.mkdirSync(DELIVERABLES_DIR, { recursive: true });
-  const seedAssets: Record<string, string> = {
+  fs.mkdirSync(SITE_MEDIA_DIR, { recursive: true });
+
+  // Keep static demo preview assets on disk for visitor My Account preview mode (not listed in Owner Portal)
+  const demoPreviewAssets: Record<string, string> = {
     'seed_apex_business_card.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="700" height="400" viewBox="0 0 700 400">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#070B14"/>
-      <stop offset="100%" stop-color="#0F172A"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#38BDF8"/>
-    </linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#070B14"/><stop offset="100%" stop-color="#0F172A"/></linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#2563EB"/><stop offset="100%" stop-color="#38BDF8"/></linearGradient>
   </defs>
   <rect width="700" height="400" rx="22" fill="url(#bg)"/>
   <rect x="0" y="0" width="700" height="10" fill="url(#accent)"/>
@@ -334,17 +327,9 @@ function ensureSeedDeliverableFiles() {
   <text x="48" y="194" fill="#94A3B8" font-family="system-ui,sans-serif" font-size="18">Alex Mercer · Mobile Maintenance &amp; Diagnostics</text>
   <text x="48" y="274" fill="#E2E8F0" font-family="monospace" font-size="18">(801) 555-4821</text>
   <text x="48" y="306" fill="#38BDF8" font-family="monospace" font-size="18">apexautocare.site</text>
-  <text x="48" y="346" fill="#64748B" font-family="system-ui,sans-serif" font-size="14">Salt Lake City, UT · Instant Quotes &amp; Live Booking</text>
   <rect x="506" y="138" width="146" height="146" rx="14" fill="#FFFFFF"/>
-  <g fill="#070B14">
-    <rect x="522" y="154" width="34" height="34"/><rect x="528" y="160" width="22" height="22" fill="#FFF"/><rect x="534" y="166" width="10" height="10"/>
-    <rect x="602" y="154" width="34" height="34"/><rect x="608" y="160" width="22" height="22" fill="#FFF"/><rect x="614" y="166" width="10" height="10"/>
-    <rect x="522" y="234" width="34" height="34"/><rect x="528" y="240" width="22" height="22" fill="#FFF"/><rect x="534" y="246" width="10" height="10"/>
-    <rect x="568" y="158" width="12" height="12"/><rect x="584" y="170" width="12" height="12"/>
-    <rect x="568" y="194" width="24" height="24" fill="#2563EB"/><rect x="536" y="200" width="18" height="14"/>
-    <rect x="604" y="202" width="24" height="14"/><rect x="572" y="234" width="14" height="28"/>
-    <rect x="598" y="230" width="34" height="14"/><rect x="604" y="252" width="26" height="14"/>
-  </g>
+  <rect x="530" y="162" width="98" height="98" rx="8" fill="#070B14"/>
+  <text x="579" y="220" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="22" font-weight="800">QR</text>
   <text x="579" y="310" text-anchor="middle" fill="#94A3B8" font-family="system-ui,sans-serif" font-size="13" font-weight="700">SCAN TO BOOK</text>
 </svg>`,
     'seed_apex_booking_qr.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="580" viewBox="0 0 520 580">
@@ -353,17 +338,8 @@ function ensureSeedDeliverableFiles() {
   <text x="260" y="74" text-anchor="middle" fill="#38BDF8" font-family="system-ui,sans-serif" font-size="16" font-weight="800" letter-spacing="3">SCAN FOR INSTANT QUOTE</text>
   <text x="260" y="114" text-anchor="middle" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="30" font-weight="800">APEX AUTO CARE</text>
   <rect x="95" y="144" width="330" height="330" rx="22" fill="#FFFFFF"/>
-  <g fill="#070B14">
-    <rect x="125" y="174" width="76" height="76"/><rect x="139" y="188" width="48" height="48" fill="#FFF"/><rect x="153" y="202" width="20" height="20"/>
-    <rect x="319" y="174" width="76" height="76"/><rect x="333" y="188" width="48" height="48" fill="#FFF"/><rect x="347" y="202" width="20" height="20"/>
-    <rect x="125" y="368" width="76" height="76"/><rect x="139" y="382" width="48" height="48" fill="#FFF"/><rect x="153" y="396" width="20" height="20"/>
-    <rect x="224" y="180" width="26" height="26"/><rect x="266" y="198" width="28" height="24"/>
-    <rect x="228" y="276" width="64" height="64" rx="12" fill="#2563EB"/>
-    <text x="260" y="317" text-anchor="middle" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="22" font-weight="800">GO</text>
-    <rect x="132" y="282" width="48" height="24"/><rect x="340" y="280" width="48" height="26"/>
-    <rect x="228" y="376" width="28" height="58"/><rect x="278" y="368" width="54" height="26"/>
-    <rect x="316" y="412" width="68" height="28"/>
-  </g>
+  <rect x="145" y="194" width="230" height="230" rx="16" fill="#070B14"/>
+  <text x="260" y="325" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="44" font-weight="800">SCAN</text>
   <text x="260" y="520" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="20" font-weight="700">apexautocare.site</text>
 </svg>`,
     'seed_apex_brand_kit.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420">
@@ -375,18 +351,12 @@ function ensureSeedDeliverableFiles() {
   <polygon points="180,152 252,272 108,272" fill="#2563EB"/>
   <polygon points="180,180 228,262 132,262" fill="#38BDF8"/>
   <text x="180" y="324" text-anchor="middle" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="24" font-weight="800">APEX</text>
-  <text x="180" y="348" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="12" letter-spacing="3">AUTO CARE</text>
-  <text x="356" y="142" fill="#070B14" font-family="system-ui,sans-serif" font-size="16" font-weight="800">BRAND COLOR PALETTE</text>
   <rect x="356" y="160" width="150" height="62" rx="12" fill="#070B14"/><text x="372" y="198" fill="#FFF" font-family="monospace" font-size="14">#070B14</text>
   <rect x="524" y="160" width="150" height="62" rx="12" fill="#2563EB"/><text x="540" y="198" fill="#FFF" font-family="monospace" font-size="14">#2563EB</text>
-  <rect x="356" y="236" width="150" height="62" rx="12" fill="#38BDF8"/><text x="372" y="274" fill="#070B14" font-family="monospace" font-size="14" font-weight="700">#38BDF8</text>
-  <rect x="524" y="236" width="150" height="62" rx="12" fill="#E2E8F0"/><text x="540" y="274" fill="#070B14" font-family="monospace" font-size="14">#E2E8F0</text>
-  <text x="356" y="338" fill="#334155" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Included Exports: Vector SVG, Transparent PNG, Social Avatar</text>
-  <text x="356" y="362" fill="#64748B" font-family="system-ui,sans-serif" font-size="13">Prepared exclusively for Alex Mercer · Account Code AM4821</text>
 </svg>`,
   };
 
-  for (const [filename, content] of Object.entries(seedAssets)) {
+  for (const [filename, content] of Object.entries(demoPreviewAssets)) {
     const targetPath = path.join(DELIVERABLES_DIR, filename);
     if (!fs.existsSync(targetPath)) {
       fs.writeFileSync(targetPath, content, 'utf8');
@@ -394,61 +364,10 @@ function ensureSeedDeliverableFiles() {
   }
 }
 
-ensureSeedDeliverableFiles();
+ensureStorageDirsAndDemoAssets();
 
-const clientDeliverables: ClientDeliverable[] = [
-  {
-    id: 'deliv_seed_cards',
-    clientId: 'cli_apex_demo',
-    clientName: 'Apex Auto Care (Demo)',
-    clientEmail: 'alex@apexautocare.example',
-    referralCode: 'AM4821',
-    ownerId: 'demo_client_01',
-    title: 'Print-Ready Business Card Design (Front & Back + QR)',
-    category: 'business_cards',
-    fileName: 'apex-business-card-qr.svg',
-    fileSizeBytes: 2480,
-    mimeType: 'image/svg+xml',
-    fileUrl: '/api/deliverables/file/seed_apex_business_card.svg',
-    notes: '3.5" x 2" double-sided print layout with live booking QR code and metallic dark border.',
-    uploadedBy: 'MarleyA',
-    createdAt: 'Dec 2, 2026',
-  },
-  {
-    id: 'deliv_seed_qr',
-    clientId: 'cli_apex_demo',
-    clientName: 'Apex Auto Care (Demo)',
-    clientEmail: 'alex@apexautocare.example',
-    referralCode: 'AM4821',
-    ownerId: 'demo_client_01',
-    title: 'Direct Booking & 5-Star Review QR Code Pack',
-    category: 'qr_codes',
-    fileName: 'apex-direct-booking-qr.svg',
-    fileSizeBytes: 1860,
-    mimeType: 'image/svg+xml',
-    fileUrl: '/api/deliverables/file/seed_apex_booking_qr.svg',
-    notes: 'High-contrast vector QR badge ready for truck decals, invoices, and counter signs.',
-    uploadedBy: 'MarleyA',
-    createdAt: 'Dec 5, 2026',
-  },
-  {
-    id: 'deliv_seed_logo',
-    clientId: 'cli_apex_demo',
-    clientName: 'Apex Auto Care (Demo)',
-    clientEmail: 'alex@apexautocare.example',
-    referralCode: 'AM4821',
-    ownerId: 'demo_client_01',
-    title: '3D Logo & Brand Identity Master Sheet',
-    category: 'logo_brand',
-    fileName: 'apex-3d-brand-kit.svg',
-    fileSizeBytes: 2940,
-    mimeType: 'image/svg+xml',
-    fileUrl: '/api/deliverables/file/seed_apex_brand_kit.svg',
-    notes: 'Primary emblem, hex color codes (#070B14 / #2563EB / #38BDF8), and social avatar lockup.',
-    uploadedBy: 'MarleyA',
-    createdAt: 'Dec 8, 2026',
-  },
-];
+// Owner Portal uploaded deliverables ledger starts empty (zero fake examples)
+const clientDeliverables: ClientDeliverable[] = [];
 
 const MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -516,9 +435,9 @@ const publicReviews: TestimonialReview[] = [
     businessName: 'IronPeak Mobile Detailing',
     source: 'website',
     rating: 5,
-    title: 'First month free bug fixes + peace-of-mind maintenance',
+    title: 'First month free bug fixes + simple $50/mo maintenance',
     comment:
-      'We went with the Outright Build and kept the optional $100/mo maintenance plan after our free first month. Anytime we tweak a seasonal package or add a new service tier, ADD handles it fast.',
+      'We went with the Outright Build and kept the optional $50/mo maintenance plan after our free first month. Anytime we tweak a seasonal package or add a new service tier, ADD handles it fast.',
     verified: true,
     createdAt: 'Dec 13, 2026',
   },
@@ -542,16 +461,17 @@ Your job is to answer visitor questions clearly, accurately, and concisely (2–
 Accurate facts about Aubain Design and Digital (ADD):
 - What ADD builds: Custom quoting and booking websites for ANY business type (mobile automotive, salons/medspas, home services, detailing, consulting, photography, fitness, etc.), featuring tailored pricing math, flexible 1-hour and 2-hour booking blocks, and private client dashboards.
 - Founding 10 Launch Sale (25% OFF with code LAUNCH10 — for our first 10 clients only):
-  1. Zero-Down Growth Plan: $150 one-time setup (Regular full price $200) + $149/mo on a 12-month contract (Regular full price $199/mo) with code LAUNCH10. Full website maintenance, hosting, bug fixes, and updates are INCLUDED during the 12-month contract. After the 12-month contract ends, maintenance continues at just $50/mo until canceled anytime.
-  2. The Outright Build: $1,200 total (Regular full price $1,600 — save $400 with code LAUNCH10; $600 50% deposit vs $800 full). Includes Month 1 FREE for bug fixes & adjustments, plus an optional $100/mo Website Maintenance subscription (Regular $133/mo) that can be canceled anytime.
-- Client Account Portal (My Account): Shows each client's active contract & time remaining, billing & receipts, active & available Day-One Add-Ons, downloadable products uploaded directly by the ADD team (business card designs, QR codes, social media bundles, 3D logos), and Referral Rewards.
-- Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code made of their First & Last Initials plus the last 4 digits of their sign-up phone number (for example, MA1900). For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 1-Month Free Website Maintenance coupon. They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a standalone one-time 30-day maintenance pass with no subscription required).
+  1. Zero-Down Growth Plan: $150 one-time setup (Regular full price $200) + $149/mo on a 12-month contract (Regular full price $199/mo) with code LAUNCH10. Full website maintenance ($50/mo value), hosting, bug fixes, and updates are INCLUDED during all 12 contract months. After Month 12, maintenance continues at a simple flat $50/mo until canceled anytime.
+  2. The Outright Build: $1,200 total (Regular full price $1,600 — save $400 with code LAUNCH10; $600 50% deposit vs $800 full). Includes Month 1 FREE for bug fixes & adjustments, plus a simple flat $50/mo Website Maintenance subscription across the board that can be canceled anytime.
+- Website Maintenance Subscription: Flat $50/month across the board on both plans — cancel anytime.
+- Client Account Portal (My Account): Shows each client's active contract & time remaining, billing & receipts, active & available Day-One Add-Ons, downloadable products uploaded directly by the ADD team (business card designs, QR codes, social media bundles, 3D logos), direct messaging with ADD, and Referral Rewards.
+- Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code made of their First & Last Initials plus the last 4 digits of their sign-up phone number (for example, MA1900). For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 50% OFF 1-Month Website Maintenance coupon ($25 instead of $50). They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a one-time $25 30-day maintenance pass with no subscription required).
 - Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 sale / $200 full) delivers in under 2 weeks.
 - Day-One Launch Add-Ons (all 25% OFF with code LAUNCH10): 3D Logo & Brand Kit ($195 sale / $260 full), Business Card Design with QR Booking Code ($75 sale / $100 full), Social Media Launch Kit ($125 sale / $167 full), Google Business Profile & Local SEO Setup ($150 sale / $200 full), Branded Domain Email Setup ($95 sale / $127 full), Flyer & Door-Hanger QR Kit ($85 sale / $113 full).
 - Featured Live Production Build: Skip The Shop L.L.C. (skiptheshop.site) — mobile automotive service with 17-digit VIN decoder, 5-mile free radius + $3/mi up to 20 miles, and custom time blocks.
 - Available pages you can direct users to (ONLY choose from these exact page IDs in suggestedPages):
   - "home": 3D interactive computer workstation showcase and overview.
-  - "pricing": Founding 10 Clients pricing plans, maintenance subscription terms, Day-One Add-Ons, and 60-second custom preview request form.
+  - "pricing": Founding 10 Clients pricing plans, flat $50/mo maintenance terms, Day-One Add-Ons, and detailed project quote inquiry form.
   - "simulator": Interactive Live Quote Simulator to test custom pricing, add-ons, and 1-hr/2-hr booking blocks.
   - "features": Full platform feature breakdown (booking engine, 2-way quotes, payments, client dashboard).
   - "case-study": Featured live case study of Skip The Shop L.L.C. (skiptheshop.site).
@@ -563,24 +483,6 @@ Rules:
 - Never invent prices or discounts outside the facts above.
 - Always return valid JSON matching the schema with a helpful "reply" string and 1–3 relevant "suggestedPages" IDs.`;
 
-function computeNextBillingDate(): string {
-  const date = new Date();
-  date.setMonth(date.getMonth() + 1);
-  return date.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function formatToday(): string {
-  return new Date().toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
 function getAppOrigin(req: express.Request): string {
   const envOrigin = process.env.APP_URL?.trim();
   if (envOrigin && /^https?:\/\//i.test(envOrigin) && !envOrigin.includes('MY_APP_URL')) {
@@ -589,6 +491,189 @@ function getAppOrigin(req: express.Request): string {
   const host = req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`;
   const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
   return `${proto}://${host}`;
+}
+
+async function dispatchEmail(params: {
+  to: string;
+  subject: string;
+  body: string;
+  channel: 'auto_email' | 'owner_email';
+  trigger?: EmailAutomationTrigger;
+}): Promise<LeadCommunication> {
+  let deliveryStatus: LeadCommunication['deliveryStatus'] = 'logged_ready';
+  const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.to.trim());
+
+  if (resendApiKey && isValidEmail) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: emailFromAddress,
+          to: [params.to.trim()],
+          subject: params.subject,
+          text: params.body,
+        }),
+      });
+      if (response.ok) {
+        deliveryStatus = 'delivered_api';
+      }
+    } catch (err) {
+      console.warn('Outbound email API dispatch failed, falling back to logged_ready:', err);
+    }
+  }
+
+  return {
+    id: `comm_${crypto.randomBytes(4).toString('hex')}`,
+    channel: params.channel,
+    trigger: params.trigger,
+    to: params.to.trim() || 'Not provided',
+    subject: params.subject,
+    body: params.body,
+    deliveryStatus,
+    createdAt: formatTimestamp(),
+  };
+}
+
+function getAutomationRule(trigger: EmailAutomationTrigger): EmailAutomationRule | undefined {
+  return emailAutomationRules.find((r) => r.id === trigger);
+}
+
+async function ensureTwelveMonthContractForLead(
+  lead: PreviewLead,
+  origin: string,
+  forceSendEmail = false
+): Promise<DigitalContract | null> {
+  const existing = lead.contractId
+    ? digitalContracts.find((c) => c.id === lead.contractId)
+    : undefined;
+  if (existing) return existing;
+
+  const planId: PlanId = lead.planId || (lead.preferredPlan.toLowerCase().includes('outright') ? 'outright_build' : 'growth_plan');
+  const setupFee = typeof lead.quotedSetup === 'number' ? lead.quotedSetup : lead.estimatedSetup ?? 150;
+  const monthlyAmount =
+    typeof lead.quotedMonthly === 'number'
+      ? lead.quotedMonthly
+      : lead.estimatedMonthly ?? (planId === 'growth_plan' ? 149 : MAINTENANCE_MONTHLY_RATE);
+  const selectedAddons = normalizeAddonIds(lead.selectedAddons);
+  const addonNames = selectedAddons.map((id) => PACKAGE_ADDONS_MAP[id].name);
+
+  const nowDate = new Date();
+  const startDate = formatShortDate(nowDate);
+  const endDate = formatShortDate(addMonthsToDate(nowDate, 12));
+  const token = lead.proposalToken || `prop_${crypto.randomBytes(12).toString('hex')}`;
+  lead.proposalToken = token;
+
+  const termsText = buildTwelveMonthContractTerms({
+    businessName: lead.businessName,
+    clientName: lead.contactName || lead.businessName,
+    setupFee,
+    monthlyAmount,
+    startDate,
+    endDate,
+    addonNames,
+    scopeSummary: lead.quoteNotes || lead.scopeDetails || '',
+  });
+
+  const contract: DigitalContract = {
+    id: `ctr_${crypto.randomBytes(5).toString('hex')}`,
+    token,
+    leadId: lead.id,
+    businessName: lead.businessName,
+    clientName: lead.contactName || lead.businessName,
+    clientEmail: lead.email || lead.contact,
+    clientPhone: lead.phone || lead.contact,
+    planId,
+    planName: PLANS[planId].name,
+    setupFee,
+    monthlyAmount,
+    maintenanceMonthlyRate: MAINTENANCE_MONTHLY_RATE,
+    contractMonths: 12,
+    selectedAddons,
+    scopeSummary: lead.quoteNotes || lead.scopeDetails || 'Custom ADD Website & Booking System',
+    termsText,
+    startDate,
+    endDate,
+    status: 'sent',
+    createdAt: formatToday(),
+  };
+
+  digitalContracts.unshift(contract);
+  lead.contractId = contract.id;
+  lead.contractStatus = 'sent';
+  lead.status = 'contract_sent';
+  lead.updatedAt = formatToday();
+
+  const rule = getAutomationRule('contract_esign');
+  if (rule && (rule.enabled || forceSendEmail)) {
+    const contractUrl = `${origin}/#proposal/${token}`;
+    const subject = renderEmailTemplate(rule.subjectTemplate, {
+      businessName: lead.businessName,
+      contactName: lead.contactName || lead.businessName,
+      planName: PLANS[planId].name,
+      setupTotal: `$${setupFee.toFixed(0)}`,
+      monthlyTotal: `$${monthlyAmount.toFixed(0)}`,
+      contractUrl,
+      proposalUrl: contractUrl,
+    });
+    const body = renderEmailTemplate(rule.bodyTemplate, {
+      businessName: lead.businessName,
+      contactName: lead.contactName || lead.businessName,
+      planName: PLANS[planId].name,
+      setupTotal: `$${setupFee.toFixed(0)}`,
+      monthlyTotal: `$${monthlyAmount.toFixed(0)}`,
+      contractUrl,
+      proposalUrl: contractUrl,
+    });
+    const comm = await dispatchEmail({
+      to: lead.email || lead.contact,
+      subject,
+      body,
+      channel: 'auto_email',
+      trigger: 'contract_esign',
+    });
+    lead.communications = [comm, ...(lead.communications || [])];
+  }
+
+  return contract;
+}
+
+function issueFiftyPercentReferralCouponIfEligible(client: AgencyClient): MaintenanceCoupon | null {
+  const refRecord = referralRecords.find(
+    (r) =>
+      (r.clientId && r.clientId === client.id) ||
+      (client.referredByCode &&
+        r.referralCode === client.referredByCode &&
+        r.referredBusinessName.toLowerCase() === client.businessName.toLowerCase())
+  );
+  if (!refRecord) return null;
+  refRecord.signedUp = true;
+  refRecord.buildAccepted = true;
+  if (!canUnlockReferralCoupon(refRecord)) return null;
+
+  const couponId = `cpn_${crypto.randomBytes(4).toString('hex')}`;
+  const couponCode = `MAINT50-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const newCoupon: MaintenanceCoupon = {
+    id: couponId,
+    ownerId: refRecord.referrerUid,
+    code: couponCode,
+    referralCode: refRecord.referralCode,
+    referredBusinessName: refRecord.referredBusinessName,
+    discountPercent: MAINTENANCE_REWARD_DISCOUNT_PERCENT,
+    discountedPrice: MAINTENANCE_REWARD_DISCOUNTED_PRICE,
+    status: 'available',
+    redemptionMode: 'none',
+    createdAt: formatToday(),
+  };
+  rewardCoupons.unshift(newCoupon);
+  refRecord.status = 'build_accepted';
+  refRecord.couponIssued = true;
+  refRecord.couponId = couponId;
+  refRecord.updatedAt = formatToday();
+  return newCoupon;
 }
 
 function requireOwnerAuth(
@@ -612,6 +697,89 @@ function requireOwnerAuth(
   (req as express.Request & { ownerUser?: string; ownerToken?: string }).ownerUser = payload.sub;
   (req as express.Request & { ownerUser?: string; ownerToken?: string }).ownerToken = token;
   next();
+}
+
+function saveBase64Upload(params: {
+  rawFileName: string;
+  rawBase64: string;
+  targetDir: string;
+  filePrefix: string;
+}):
+  | { ok: true; storedName: string; displayFileName: string; fileSizeBytes: number; mimeType: string }
+  | { ok: false; error: string } {
+  const ext = path.extname(params.rawFileName).toLowerCase();
+  if (!ALLOWED_DELIVERABLE_EXTENSIONS.has(ext)) {
+    return {
+      ok: false,
+      error: 'Unsupported file type. Allowed formats: PNG, JPG, WEBP, SVG, PDF, or ZIP.',
+    };
+  }
+  const base64Clean = params.rawBase64.includes(',')
+    ? params.rawBase64.split(',').pop() || ''
+    : params.rawBase64;
+  let fileBuffer: Buffer;
+  try {
+    fileBuffer = Buffer.from(base64Clean, 'base64');
+  } catch {
+    return { ok: false, error: 'Invalid file encoding.' };
+  }
+  if (!fileBuffer.length || fileBuffer.length > MAX_DELIVERABLE_BYTES) {
+    return { ok: false, error: 'File must be between 1 byte and 5 MB.' };
+  }
+
+  const storedName = `${params.filePrefix}_${crypto.randomBytes(8).toString('hex')}${ext}`;
+  const targetPath = path.resolve(params.targetDir, storedName);
+  if (!targetPath.startsWith(params.targetDir + path.sep)) {
+    return { ok: false, error: 'Invalid destination path.' };
+  }
+  fs.mkdirSync(params.targetDir, { recursive: true });
+  fs.writeFileSync(targetPath, fileBuffer);
+
+  const displayFileName = path.basename(params.rawFileName).replace(/[^a-zA-Z0-9._ -]/g, '_');
+  const mimeType = MIME_BY_EXT[ext] || 'application/octet-stream';
+  return {
+    ok: true,
+    storedName,
+    displayFileName,
+    fileSizeBytes: fileBuffer.length,
+    mimeType,
+  };
+}
+
+function serveSafeStoredFile(
+  req: express.Request,
+  res: express.Response,
+  baseDir: string
+) {
+  const rawName = String(req.params.filename || '');
+  const safeName = path.basename(rawName);
+  if (!safeName || safeName !== rawName || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+    return res.status(400).json({ error: 'Invalid file name.' });
+  }
+  const ext = path.extname(safeName).toLowerCase();
+  const mime = MIME_BY_EXT[ext];
+  if (!mime) {
+    return res.status(400).json({ error: 'Unsupported file format.' });
+  }
+
+  const resolvedPath = path.resolve(baseDir, safeName);
+  if (!resolvedPath.startsWith(baseDir + path.sep) || !fs.existsSync(resolvedPath)) {
+    return res.status(404).json({ error: 'File not found.' });
+  }
+
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Type', mime);
+  if (ext === '.svg') {
+    res.setHeader('Content-Security-Policy', 'sandbox');
+  }
+  if (req.query.download === '1') {
+    const requestedName =
+      typeof req.query.name === 'string'
+        ? path.basename(req.query.name).replace(/[^a-zA-Z0-9._-]/g, '_')
+        : safeName;
+    res.setHeader('Content-Disposition', `attachment; filename="${requestedName || safeName}"`);
+  }
+  return res.sendFile(resolvedPath);
 }
 
 async function startServer() {
@@ -644,7 +812,7 @@ async function startServer() {
     }
   );
 
-  // Route-scoped higher body limit ONLY for authenticated owner deliverable file uploads (max 5MB file -> ~7MB base64)
+  // Route-scoped higher body limit ONLY for authenticated owner deliverable uploads
   app.post(
     '/api/owner/deliverables',
     express.json({ limit: '8mb' }),
@@ -682,11 +850,10 @@ async function startServer() {
         ? normalizeReferralCode(rawRefCode)
         : generateClientReferralCode(clientName || 'Client', matchedClient?.phoneNumber || '');
       const ownerId =
-        matchedClient?.ownerId ||
-        (referralCode === 'AM4821' ? 'demo_client_01' : `owner_${referralCode.toLowerCase()}`);
+        matchedClient?.ownerId || `owner_${referralCode.toLowerCase()}`;
 
       if (!clientName) {
-        return res.status(400).json({ error: 'Select a client account before uploading a file.' });
+        return res.status(400).json({ error: 'Select a business account before uploading a file.' });
       }
       if (rawTitle.length < 2) {
         return res.status(400).json({ error: 'Enter a product title (at least 2 characters).' });
@@ -695,33 +862,15 @@ async function startServer() {
         return res.status(400).json({ error: 'Choose a file to upload (PNG, JPG, WEBP, SVG, PDF, or ZIP).' });
       }
 
-      const ext = path.extname(rawFileName).toLowerCase();
-      if (!ALLOWED_DELIVERABLE_EXTENSIONS.has(ext)) {
-        return res.status(400).json({
-          error: 'Unsupported file type. Allowed formats: PNG, JPG, WEBP, SVG, PDF, or ZIP.',
-        });
+      const saved = saveBase64Upload({
+        rawFileName,
+        rawBase64,
+        targetDir: DELIVERABLES_DIR,
+        filePrefix: 'deliv',
+      });
+      if (!saved.ok) {
+        return res.status(400).json({ error: saved.error });
       }
-
-      // Strip optional data URL prefix (e.g., data:image/png;base64,...)
-      const base64Clean = rawBase64.includes(',') ? rawBase64.split(',').pop() || '' : rawBase64;
-      let fileBuffer: Buffer;
-      try {
-        fileBuffer = Buffer.from(base64Clean, 'base64');
-      } catch {
-        return res.status(400).json({ error: 'Invalid file encoding.' });
-      }
-
-      if (!fileBuffer.length || fileBuffer.length > MAX_DELIVERABLE_BYTES) {
-        return res.status(400).json({ error: 'File must be between 1 byte and 5 MB.' });
-      }
-
-      const safeStoredName = `deliv_${crypto.randomBytes(8).toString('hex')}${ext}`;
-      const targetPath = path.join(DELIVERABLES_DIR, safeStoredName);
-      fs.mkdirSync(DELIVERABLES_DIR, { recursive: true });
-      fs.writeFileSync(targetPath, fileBuffer);
-
-      const safeDisplayFileName = path.basename(rawFileName).replace(/[^a-zA-Z0-9._ -]/g, '_');
-      const mimeType = MIME_BY_EXT[ext] || 'application/octet-stream';
 
       const newDeliverable: ClientDeliverable = {
         id: `deliv_${crypto.randomBytes(5).toString('hex')}`,
@@ -732,21 +881,192 @@ async function startServer() {
         ownerId,
         title: rawTitle,
         category,
-        fileName: safeDisplayFileName,
-        fileSizeBytes: fileBuffer.length,
-        mimeType,
-        fileUrl: `/api/deliverables/file/${safeStoredName}`,
+        fileName: saved.displayFileName,
+        fileSizeBytes: saved.fileSizeBytes,
+        mimeType: saved.mimeType,
+        fileUrl: `/api/deliverables/file/${saved.storedName}`,
         notes: notes || undefined,
         uploadedBy: ownerUser,
         createdAt: formatToday(),
       };
 
       clientDeliverables.unshift(newDeliverable);
+
+      if (matchedClient) {
+        directMessages.push({
+          id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+          clientId: matchedClient.id,
+          clientName: matchedClient.businessName,
+          referralCode,
+          senderRole: 'system',
+          senderName: ownerUser,
+          body: `Uploaded deliverable "${rawTitle}" (${saved.displayFileName}) to your My Account → My Files & Products vault.`,
+          category: 'content_upload',
+          createdAt: formatTimestamp(),
+        });
+      }
+
       return res.status(201).json({ deliverable: newDeliverable });
     }
   );
 
-  app.use(express.json({ limit: '64kb' }));
+  // Route-scoped higher body limit for uploading per-business Site Owner Portal media/photos
+  app.post(
+    '/api/owner/clients/:id/site-media',
+    express.json({ limit: '8mb' }),
+    requireOwnerAuth,
+    (req, res) => {
+      const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
+      const client = agencyClients.find((c) => c.id === req.params.id);
+      if (!client) {
+        return res.status(404).json({ error: 'Business not found.' });
+      }
+
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+      const rawCat = typeof req.body?.category === 'string' ? req.body.category.trim() : 'gallery';
+      const category: SiteMediaCategory = isValidSiteMediaCategory(rawCat) ? rawCat : 'gallery';
+      const caption = typeof req.body?.caption === 'string' ? req.body.caption.trim().slice(0, 300) : '';
+      const rawFileName =
+        typeof req.body?.fileName === 'string' ? req.body.fileName.trim().slice(0, 160) : '';
+      const rawBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64.trim() : '';
+
+      if (title.length < 2) {
+        return res.status(400).json({ error: 'Enter a media title (at least 2 characters).' });
+      }
+      if (!rawFileName || !rawBase64) {
+        return res.status(400).json({ error: 'Choose an image or media file to upload.' });
+      }
+
+      const saved = saveBase64Upload({
+        rawFileName,
+        rawBase64,
+        targetDir: SITE_MEDIA_DIR,
+        filePrefix: 'media',
+      });
+      if (!saved.ok) {
+        return res.status(400).json({ error: saved.error });
+      }
+
+      let content = clientSiteContents.get(client.id);
+      if (!content) {
+        content = createDefaultSiteContent(client);
+        clientSiteContents.set(client.id, content);
+      }
+
+      const newMedia: ClientSiteMedia = {
+        id: `med_${crypto.randomBytes(5).toString('hex')}`,
+        clientId: client.id,
+        title,
+        category,
+        fileName: saved.displayFileName,
+        fileSizeBytes: saved.fileSizeBytes,
+        mimeType: saved.mimeType,
+        fileUrl: `/api/site-media/file/${saved.storedName}`,
+        caption: caption || undefined,
+        uploadedBy: ownerUser,
+        createdAt: formatToday(),
+      };
+
+      content.media = [newMedia, ...content.media];
+      content.updatedAt = formatToday();
+
+      directMessages.push({
+        id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+        clientId: client.id,
+        clientName: client.businessName,
+        referralCode: client.referralCode || '',
+        senderRole: 'system',
+        senderName: ownerUser,
+        body: `Uploaded site content media "${title}" (${category}) to ${client.businessName}'s Site Portal.`,
+        category: 'content_upload',
+        createdAt: formatTimestamp(),
+      });
+
+      return res.status(201).json({ media: newMedia, siteContent: content });
+    }
+  );
+
+  // Route-scoped body limit for digital signature submission (allows compact PNG signature dataURL)
+  app.post(
+    '/api/proposals/:token/sign',
+    express.json({ limit: '256kb' }),
+    (req, res) => {
+      const token = String(req.params.token || '').trim();
+      const contract = digitalContracts.find((c) => c.token === token);
+      if (!contract) {
+        return res.status(404).json({ error: 'Digital contract not found for this link.' });
+      }
+      if (contract.status === 'signed') {
+        return res.json({ contract, alreadySigned: true });
+      }
+
+      const signerName =
+        typeof req.body?.signerName === 'string' ? req.body.signerName.trim().slice(0, 100) : '';
+      const agreedToTerms = Boolean(req.body?.agreedToTerms);
+      const signatureDataUrl =
+        typeof req.body?.signatureDataUrl === 'string' ? req.body.signatureDataUrl.trim() : '';
+
+      const check = validateContractSignature({
+        signerName,
+        agreedToTerms,
+        signatureDataUrl: signatureDataUrl || undefined,
+      });
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error });
+      }
+
+      const signedAt = formatTimestamp();
+      const hashInput = `${contract.id}|${contract.businessName}|${signerName}|${signedAt}|${contract.termsText}`;
+      const contractHash = crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 16).toUpperCase();
+
+      contract.status = 'signed';
+      contract.signerName = signerName;
+      contract.signatureDataUrl = signatureDataUrl || undefined;
+      contract.signedAt = signedAt;
+      contract.contractHash = contractHash;
+
+      const linkedLead = contract.leadId ? ownerLeads.find((l) => l.id === contract.leadId) : undefined;
+      if (linkedLead) {
+        linkedLead.status = 'contract_signed';
+        linkedLead.contractStatus = 'signed';
+        linkedLead.updatedAt = formatToday();
+        linkedLead.communications = [
+          {
+            id: `comm_${crypto.randomBytes(4).toString('hex')}`,
+            channel: 'client_action',
+            to: 'Owner Portal',
+            subject: `12-Month Contract Digitally Signed by ${signerName}`,
+            body: `${signerName} digitally signed the 12-month Zero-Down Growth Plan agreement for ${contract.businessName} on ${signedAt} (Verification ID: ${contractHash}).`,
+            deliveryStatus: 'recorded',
+            createdAt: signedAt,
+          },
+          ...(linkedLead.communications || []),
+        ];
+      }
+
+      const linkedClient = contract.clientId
+        ? agencyClients.find((c) => c.id === contract.clientId)
+        : undefined;
+      if (linkedClient) {
+        linkedClient.contractStatus = 'signed';
+        directMessages.push({
+          id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+          clientId: linkedClient.id,
+          clientName: linkedClient.businessName,
+          referralCode: linkedClient.referralCode || '',
+          senderRole: 'client',
+          senderName: signerName,
+          body: `Digitally signed the 12-Month Service Agreement (Ref: ${contractHash}). Ready to launch!`,
+          category: 'contract',
+          createdAt: signedAt,
+        });
+      }
+
+      return res.json({ contract });
+    }
+  );
+
+  app.use(express.json({ limit: '128kb' }));
 
   // --- OWNER PORTAL AUTH & MANAGEMENT API ---
 
@@ -760,7 +1080,6 @@ async function startServer() {
     });
   });
 
-  // One-time first-run bootstrap route (locks automatically once claimed or env secret is set)
   app.post('/api/owner/bootstrap', (req, res) => {
     if (isOwnerConfigured()) {
       return res.status(403).json({
@@ -849,13 +1168,24 @@ async function startServer() {
     const activeClients = agencyClients.filter((c) => c.status !== 'paused');
     const totalMrr = activeClients.reduce((sum, c) => sum + c.monthlyMrr, 0);
     const totalSetupRevenue = agencyClients.reduce((sum, c) => sum + c.setupPaid, 0);
-    const openLeads = ownerLeads.filter((l) => l.status === 'new' || l.status === 'preview_sent').length;
-
+    const openLeads = ownerLeads.filter(
+      (l) => l.status !== 'converted' && l.status !== 'archived'
+    ).length;
     const pendingReferrals = referralRecords.filter((r) => !r.couponIssued).length;
+    const signedContracts = digitalContracts.filter((c) => c.status === 'signed').length;
+
+    const siteContentsObj: Record<string, ClientSiteContent> = {};
+    for (const client of agencyClients) {
+      if (!clientSiteContents.has(client.id)) {
+        clientSiteContents.set(client.id, createDefaultSiteContent(client));
+      }
+      siteContentsObj[client.id] = clientSiteContents.get(client.id)!;
+    }
 
     return res.json({
       owner: { username: ownerUser, role: 'owner' },
       gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+      emailProviderConfigured: Boolean(resendApiKey),
       summary: {
         totalMrr,
         totalSetupRevenue,
@@ -866,6 +1196,8 @@ async function startServer() {
         pendingReferrals,
         couponsIssued: rewardCoupons.length,
         totalDeliverables: clientDeliverables.length,
+        signedContracts,
+        totalMessages: directMessages.length,
       },
       clients: agencyClients,
       leads: ownerLeads,
@@ -873,8 +1205,40 @@ async function startServer() {
       referrals: referralRecords,
       coupons: rewardCoupons,
       deliverables: clientDeliverables,
+      automations: emailAutomationRules,
+      contracts: digitalContracts,
+      messages: directMessages,
+      siteContents: siteContentsObj,
     });
   });
+
+  // --- AUTO-EMAILER CONFIGURATION ---
+
+  app.get('/api/owner/automations', requireOwnerAuth, (_req, res) => {
+    return res.json({
+      automations: emailAutomationRules,
+      emailProviderConfigured: Boolean(resendApiKey),
+    });
+  });
+
+  app.patch('/api/owner/automations/:id', requireOwnerAuth, (req, res) => {
+    const rule = emailAutomationRules.find((r) => r.id === req.params.id);
+    if (!rule) return res.status(404).json({ error: 'Auto-emailer rule not found.' });
+
+    if (typeof req.body?.enabled === 'boolean') {
+      rule.enabled = req.body.enabled;
+    }
+    if (typeof req.body?.subjectTemplate === 'string' && req.body.subjectTemplate.trim().length >= 3) {
+      rule.subjectTemplate = req.body.subjectTemplate.trim().slice(0, 200);
+    }
+    if (typeof req.body?.bodyTemplate === 'string' && req.body.bodyTemplate.trim().length >= 10) {
+      rule.bodyTemplate = req.body.bodyTemplate.trim().slice(0, 2000);
+    }
+    rule.updatedAt = formatToday();
+    return res.json({ rule });
+  });
+
+  // --- DELIVERABLES & SITE MEDIA ROUTES ---
 
   app.get('/api/owner/deliverables', requireOwnerAuth, (_req, res) => {
     return res.json({ deliverables: clientDeliverables });
@@ -887,7 +1251,7 @@ async function startServer() {
     const storedName = path.basename(removed.fileUrl || '');
     if (storedName && !storedName.startsWith('seed_') && /^[a-zA-Z0-9._-]+$/.test(storedName)) {
       const targetPath = path.resolve(DELIVERABLES_DIR, storedName);
-      if (targetPath.startsWith(DELIVERABLES_DIR) && fs.existsSync(targetPath)) {
+      if (targetPath.startsWith(DELIVERABLES_DIR + path.sep) && fs.existsSync(targetPath)) {
         try {
           fs.unlinkSync(targetPath);
         } catch {
@@ -898,7 +1262,6 @@ async function startServer() {
     return res.json({ ok: true });
   });
 
-  // Strictly single-tenant client deliverables query (matches ONLY this client's referralCode, email, or ownerId)
   app.get('/api/deliverables/by-account', (req, res) => {
     const rawCode = typeof req.query.referralCode === 'string' ? req.query.referralCode : '';
     const referralCode = rawCode.trim() ? normalizeReferralCode(rawCode) : '';
@@ -921,42 +1284,148 @@ async function startServer() {
     return res.json({ deliverables: matching });
   });
 
-  // Serve uploaded deliverable file safely with path-traversal protection and sandboxed SVG headers
   app.get('/api/deliverables/file/:filename', (req, res) => {
-    const rawName = String(req.params.filename || '');
-    const safeName = path.basename(rawName);
-    if (!safeName || safeName !== rawName || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
-      return res.status(400).json({ error: 'Invalid file name.' });
-    }
-    const ext = path.extname(safeName).toLowerCase();
-    const mime = MIME_BY_EXT[ext];
-    if (!mime) {
-      return res.status(400).json({ error: 'Unsupported file format.' });
-    }
-
-    const resolvedPath = path.resolve(DELIVERABLES_DIR, safeName);
-    if (!resolvedPath.startsWith(DELIVERABLES_DIR) || !fs.existsSync(resolvedPath)) {
-      return res.status(404).json({ error: 'Deliverable file not found.' });
-    }
-
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Type', mime);
-    if (ext === '.svg') {
-      res.setHeader('Content-Security-Policy', 'sandbox');
-    }
-    if (req.query.download === '1') {
-      const requestedName =
-        typeof req.query.name === 'string'
-          ? path.basename(req.query.name).replace(/[^a-zA-Z0-9._-]/g, '_')
-          : safeName;
-      res.setHeader('Content-Disposition', `attachment; filename="${requestedName || safeName}"`);
-    }
-    return res.sendFile(resolvedPath);
+    return serveSafeStoredFile(req, res, DELIVERABLES_DIR);
   });
+
+  app.get('/api/site-media/file/:filename', (req, res) => {
+    return serveSafeStoredFile(req, res, SITE_MEDIA_DIR);
+  });
+
+  // --- PER-BUSINESS SITE OWNER PORTAL CMS ---
+
+  app.get('/api/owner/clients/:id/site-content', requireOwnerAuth, (req, res) => {
+    const client = agencyClients.find((c) => c.id === req.params.id);
+    if (!client) return res.status(404).json({ error: 'Business not found.' });
+    if (!clientSiteContents.has(client.id)) {
+      clientSiteContents.set(client.id, createDefaultSiteContent(client));
+    }
+    return res.json({ siteContent: clientSiteContents.get(client.id) });
+  });
+
+  app.put('/api/owner/clients/:id/site-content', requireOwnerAuth, (req, res) => {
+    const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
+    const client = agencyClients.find((c) => c.id === req.params.id);
+    if (!client) return res.status(404).json({ error: 'Business not found.' });
+
+    const existing = clientSiteContents.get(client.id) || createDefaultSiteContent(client);
+    const body = req.body || {};
+
+    const cleanServices: ClientSiteService[] = Array.isArray(body.services)
+      ? body.services
+          .slice(0, 20)
+          .map((srv: Record<string, unknown>, idx: number) => ({
+            id:
+              typeof srv?.id === 'string' && srv.id.trim()
+                ? srv.id.trim().slice(0, 64)
+                : `srv_${idx}_${crypto.randomBytes(2).toString('hex')}`,
+            name: typeof srv?.name === 'string' ? srv.name.trim().slice(0, 100) : 'Service Package',
+            price: Math.max(0, Number.isFinite(Number(srv?.price)) ? Number(srv.price) : 0),
+            durationLabel:
+              typeof srv?.durationLabel === 'string'
+                ? srv.durationLabel.trim().slice(0, 40)
+                : '1-Hour Block',
+            description:
+              typeof srv?.description === 'string' ? srv.description.trim().slice(0, 240) : '',
+          }))
+          .filter((s: ClientSiteService) => s.name.length >= 2)
+      : existing.services;
+
+    const updated: ClientSiteContent = {
+      ...existing,
+      heroHeadline:
+        typeof body.heroHeadline === 'string'
+          ? body.heroHeadline.trim().slice(0, 180)
+          : existing.heroHeadline,
+      heroSubheadline:
+        typeof body.heroSubheadline === 'string'
+          ? body.heroSubheadline.trim().slice(0, 400)
+          : existing.heroSubheadline,
+      brandTagline:
+        typeof body.brandTagline === 'string'
+          ? body.brandTagline.trim().slice(0, 160)
+          : existing.brandTagline,
+      accentColor:
+        typeof body.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.accentColor.trim())
+          ? body.accentColor.trim()
+          : existing.accentColor,
+      publicPhone:
+        typeof body.publicPhone === 'string'
+          ? body.publicPhone.trim().slice(0, 40)
+          : existing.publicPhone,
+      publicEmail:
+        typeof body.publicEmail === 'string'
+          ? body.publicEmail.trim().slice(0, 160)
+          : existing.publicEmail,
+      serviceArea:
+        typeof body.serviceArea === 'string'
+          ? body.serviceArea.trim().slice(0, 160)
+          : existing.serviceArea,
+      businessHours:
+        typeof body.businessHours === 'string'
+          ? body.businessHours.trim().slice(0, 120)
+          : existing.businessHours,
+      promoBanner:
+        typeof body.promoBanner === 'string'
+          ? body.promoBanner.trim().slice(0, 200)
+          : existing.promoBanner,
+      aboutCopy:
+        typeof body.aboutCopy === 'string'
+          ? body.aboutCopy.trim().slice(0, 1000)
+          : existing.aboutCopy,
+      services: cleanServices,
+      updatedAt: formatToday(),
+    };
+
+    clientSiteContents.set(client.id, updated);
+
+    directMessages.push({
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: client.id,
+      clientName: client.businessName,
+      referralCode: client.referralCode || '',
+      senderRole: 'system',
+      senderName: ownerUser,
+      body: `Updated ${client.businessName}'s Site Owner Portal content (${cleanServices.length} service packages synced).`,
+      category: 'content_upload',
+      createdAt: formatTimestamp(),
+    });
+
+    return res.json({ siteContent: updated });
+  });
+
+  app.delete('/api/owner/clients/:id/site-media/:mediaId', requireOwnerAuth, (req, res) => {
+    const content = clientSiteContents.get(req.params.id);
+    if (!content) return res.status(404).json({ error: 'Site content not found.' });
+    const idx = content.media.findIndex((m) => m.id === req.params.mediaId);
+    if (idx === -1) return res.status(404).json({ error: 'Media item not found.' });
+    const [removed] = content.media.splice(idx, 1);
+    const storedName = path.basename(removed.fileUrl || '');
+    if (storedName && /^[a-zA-Z0-9._-]+$/.test(storedName)) {
+      const targetPath = path.resolve(SITE_MEDIA_DIR, storedName);
+      if (targetPath.startsWith(SITE_MEDIA_DIR + path.sep) && fs.existsSync(targetPath)) {
+        try {
+          fs.unlinkSync(targetPath);
+        } catch {
+          // Ignore file removal error
+        }
+      }
+    }
+    content.updatedAt = formatToday();
+    return res.json({ ok: true, siteContent: content });
+  });
+
+  // --- CLIENTS MANAGEMENT & DIRECT ACCEPTANCE ---
 
   app.post('/api/owner/clients', requireOwnerAuth, (req, res) => {
     const businessName =
       typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 120) : '';
+    const contactName =
+      typeof req.body?.contactName === 'string' ? req.body.contactName.trim().slice(0, 100) : '';
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+    const phoneNumber =
+      typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim().slice(0, 40) : '';
     const trade =
       typeof req.body?.trade === 'string' && req.body.trade.trim()
         ? req.body.trade.trim().slice(0, 80)
@@ -966,7 +1435,9 @@ async function startServer() {
     const domain =
       typeof req.body?.domain === 'string' ? req.body.domain.trim().slice(0, 100) : '';
     const contact =
-      typeof req.body?.contact === 'string' ? req.body.contact.trim().slice(0, 100) : '';
+      typeof req.body?.contact === 'string'
+        ? req.body.contact.trim().slice(0, 100)
+        : phoneNumber || email;
     const notes =
       typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 400) : '';
     const planId = (req.body?.planId === 'outright_build' ? 'outright_build' : 'growth_plan') as PlanId;
@@ -979,8 +1450,15 @@ async function startServer() {
       return res.status(400).json({ error: 'Business name and city are required.' });
     }
 
+    const referralCode = generateClientReferralCode(
+      contactName || businessName,
+      phoneNumber || contact,
+      businessName
+    );
+    const id = `cli_${crypto.randomBytes(4).toString('hex')}`;
+
     const newClient: AgencyClient = {
-      id: `cli_${crypto.randomBytes(4).toString('hex')}`,
+      id,
       businessName,
       trade,
       city,
@@ -995,11 +1473,31 @@ async function startServer() {
       selectedAddons,
       status: 'onboarding',
       contact,
+      contactName: contactName || undefined,
+      email: email || undefined,
+      phoneNumber: phoneNumber || undefined,
+      referralCode,
+      ownerId: `owner_${referralCode.toLowerCase()}`,
       notes,
+      customerAccepted: true,
+      buildAccepted: false,
+      contractStatus: 'none',
       createdAt: formatToday(),
     };
     agencyClients.unshift(newClient);
-    return res.status(201).json({ client: newClient });
+    clientSiteContents.set(newClient.id, createDefaultSiteContent(newClient));
+    directMessages.push({
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: newClient.id,
+      clientName: newClient.businessName,
+      referralCode,
+      senderRole: 'system',
+      senderName: 'ADD Portal',
+      body: `Created business workspace for ${newClient.businessName} (Client Code: ${referralCode}). You can now upload site content, deliver files, and message directly.`,
+      category: 'build_approval',
+      createdAt: formatTimestamp(),
+    });
+    return res.status(201).json({ client: newClient, siteContent: clientSiteContents.get(newClient.id) });
   });
 
   app.patch('/api/owner/clients/:id', requireOwnerAuth, (req, res) => {
@@ -1019,35 +1517,479 @@ async function startServer() {
     return res.json({ client });
   });
 
+  // Owner accepts customer onboarding AND/OR accepts finished site build right from the direct line
+  app.post('/api/owner/clients/:id/accept', requireOwnerAuth, async (req, res) => {
+    const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
+    const client = agencyClients.find((c) => c.id === req.params.id);
+    if (!client) return res.status(404).json({ error: 'Business not found.' });
+
+    const action = req.body?.action === 'accept_build' ? 'accept_build' : 'accept_customer';
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 400) : '';
+
+    let unlockedCoupon: MaintenanceCoupon | null = null;
+    if (action === 'accept_customer') {
+      client.customerAccepted = true;
+      if (client.status === 'onboarding') client.status = 'building';
+
+      directMessages.push({
+        id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+        clientId: client.id,
+        clientName: client.businessName,
+        referralCode: client.referralCode || '',
+        senderRole: 'owner',
+        senderName: ownerUser,
+        body:
+          note ||
+          `Customer account officially accepted for ${client.businessName}! Your custom site build is now in active engineering.`,
+        category: 'build_approval',
+        createdAt: formatTimestamp(),
+      });
+
+      const kickoffRule = getAutomationRule('build_kickoff');
+      if (kickoffRule?.enabled && client.email) {
+        const subject = renderEmailTemplate(kickoffRule.subjectTemplate, {
+          businessName: client.businessName,
+          contactName: client.contactName || client.businessName,
+        });
+        const body = renderEmailTemplate(kickoffRule.bodyTemplate, {
+          businessName: client.businessName,
+          contactName: client.contactName || client.businessName,
+        });
+        await dispatchEmail({
+          to: client.email,
+          subject,
+          body,
+          channel: 'auto_email',
+          trigger: 'build_kickoff',
+        });
+      }
+    } else {
+      client.customerAccepted = true;
+      client.buildAccepted = true;
+      client.status = 'live';
+      unlockedCoupon = issueFiftyPercentReferralCouponIfEligible(client);
+
+      directMessages.push({
+        id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+        clientId: client.id,
+        clientName: client.businessName,
+        referralCode: client.referralCode || '',
+        senderRole: 'owner',
+        senderName: ownerUser,
+        body:
+          note ||
+          `Site build accepted & launched LIVE for ${client.businessName} (${client.domain})!${
+            unlockedCoupon
+              ? ` Referrer's 50%-off maintenance coupon (${unlockedCoupon.code}) has been issued.`
+              : ''
+          }`,
+        category: 'build_approval',
+        createdAt: formatTimestamp(),
+      });
+    }
+
+    return res.json({ client, unlockedCoupon });
+  });
+
   app.delete('/api/owner/clients/:id', requireOwnerAuth, (req, res) => {
+    const client = agencyClients.find((c) => c.id === req.params.id);
+    if (!client) return res.status(404).json({ error: 'Client not found.' });
+    if (client.isFlagship) {
+      return res.status(400).json({ error: 'Skip The Shop L.L.C. is pinned as your flagship build.' });
+    }
     const idx = agencyClients.findIndex((c) => c.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Client not found.' });
     agencyClients.splice(idx, 1);
+    clientSiteContents.delete(req.params.id);
     return res.json({ ok: true });
   });
 
+  // --- DIRECT COMMUNICATION LINE (OWNER <-> CLIENT) ---
+
+  app.get('/api/owner/messages', requireOwnerAuth, (_req, res) => {
+    return res.json({ messages: directMessages });
+  });
+
+  app.post('/api/owner/messages', requireOwnerAuth, (req, res) => {
+    const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
+    const clientId =
+      typeof req.body?.clientId === 'string' ? req.body.clientId.trim().slice(0, 128) : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 1200) : '';
+    const category =
+      req.body?.category === 'quote' ||
+      req.body?.category === 'build_approval' ||
+      req.body?.category === 'content_upload' ||
+      req.body?.category === 'contract'
+        ? req.body.category
+        : 'general';
+
+    const client = agencyClients.find((c) => c.id === clientId);
+    if (!client) return res.status(404).json({ error: 'Select a business to message.' });
+    if (body.length < 1) return res.status(400).json({ error: 'Enter a message to send.' });
+
+    const message: DirectMessage = {
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: client.id,
+      clientName: client.businessName,
+      referralCode: client.referralCode || '',
+      senderRole: 'owner',
+      senderName: ownerUser,
+      body,
+      category,
+      createdAt: formatTimestamp(),
+    };
+    directMessages.push(message);
+    return res.status(201).json({ message });
+  });
+
+  // Strictly single-tenant client direct messaging & contracts lookup
+  app.get('/api/messages/by-account', (req, res) => {
+    const rawCode = typeof req.query.referralCode === 'string' ? req.query.referralCode : '';
+    const referralCode = rawCode.trim() ? normalizeReferralCode(rawCode) : '';
+    const email =
+      typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase().slice(0, 160) : '';
+    const ownerId =
+      typeof req.query.ownerId === 'string' ? req.query.ownerId.trim().slice(0, 128) : '';
+
+    if (!referralCode && !email && !ownerId) {
+      return res.status(400).json({ error: 'Account identifier required.' });
+    }
+
+    const matchedClient = agencyClients.find(
+      (c) =>
+        (referralCode && c.referralCode === referralCode) ||
+        (email && c.email && c.email.toLowerCase() === email) ||
+        (ownerId && c.ownerId === ownerId)
+    );
+
+    const matchingMessages = directMessages.filter((m) => {
+      if (matchedClient && m.clientId === matchedClient.id) return true;
+      if (referralCode && m.referralCode && m.referralCode === referralCode) return true;
+      return false;
+    });
+
+    return res.json({
+      clientId: matchedClient?.id || null,
+      messages: matchingMessages,
+    });
+  });
+
+  app.post('/api/messages/client', (req, res) => {
+    const rawCode = typeof req.body?.referralCode === 'string' ? req.body.referralCode : '';
+    const referralCode = rawCode.trim() ? normalizeReferralCode(rawCode) : '';
+    const senderName =
+      typeof req.body?.senderName === 'string' ? req.body.senderName.trim().slice(0, 100) : 'Client';
+    const businessName =
+      typeof req.body?.businessName === 'string'
+        ? req.body.businessName.trim().slice(0, 120)
+        : senderName;
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 1200) : '';
+
+    if (!referralCode && !email) {
+      return res.status(400).json({ error: 'Account identification required to send a message.' });
+    }
+    if (body.length < 1) {
+      return res.status(400).json({ error: 'Enter a message before sending.' });
+    }
+
+    const matchedClient = agencyClients.find(
+      (c) =>
+        (referralCode && c.referralCode === referralCode) ||
+        (email && c.email && c.email.toLowerCase() === email)
+    );
+
+    const message: DirectMessage = {
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: matchedClient?.id || `acct_${referralCode || crypto.randomBytes(3).toString('hex')}`,
+      clientName: matchedClient?.businessName || businessName,
+      referralCode,
+      senderRole: 'client',
+      senderName,
+      body,
+      category: 'general',
+      createdAt: formatTimestamp(),
+    };
+    directMessages.push(message);
+    return res.status(201).json({ message });
+  });
+
+  app.get('/api/contracts/by-account', (req, res) => {
+    const email =
+      typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase().slice(0, 160) : '';
+    const businessName =
+      typeof req.query.businessName === 'string'
+        ? req.query.businessName.trim().toLowerCase().slice(0, 120)
+        : '';
+
+    if (!email && !businessName) {
+      return res.status(400).json({ error: 'Account identifier required.' });
+    }
+
+    const matching = digitalContracts.filter((c) => {
+      if (email && c.clientEmail && c.clientEmail.toLowerCase() === email) return true;
+      if (businessName && c.businessName.toLowerCase() === businessName) return true;
+      return false;
+    });
+
+    return res.json({ contracts: matching });
+  });
+
+  // --- QUOTING SYSTEM, PROPOSAL WORKFLOW & DIGITAL E-SIGN CONTRACTS ---
+
   app.patch('/api/owner/leads/:id', requireOwnerAuth, (req, res) => {
     const lead = ownerLeads.find((l) => l.id === req.params.id);
-    if (!lead) return res.status(404).json({ error: 'Lead not found.' });
+    if (!lead) return res.status(404).json({ error: 'Inquiry not found.' });
 
-    const validStatuses: LeadStatus[] = ['new', 'preview_sent', 'converted', 'archived'];
+    const validStatuses: LeadStatus[] = [
+      'new',
+      'preview_sent',
+      'quote_sent',
+      'proposal_accepted',
+      'contract_sent',
+      'contract_signed',
+      'converted',
+      'archived',
+    ];
     if (typeof req.body?.status === 'string' && validStatuses.includes(req.body.status as LeadStatus)) {
       lead.status = req.body.status as LeadStatus;
     }
     if (typeof req.body?.ownerNotes === 'string') {
-      lead.ownerNotes = req.body.ownerNotes.trim().slice(0, 400);
+      lead.ownerNotes = req.body.ownerNotes.trim().slice(0, 600);
     }
     lead.updatedAt = formatToday();
     return res.json({ lead });
   });
 
-  app.post('/api/owner/leads/:id/convert', requireOwnerAuth, (req, res) => {
+  app.post('/api/owner/leads/:id/send-quote', requireOwnerAuth, async (req, res) => {
+    const lead = ownerLeads.find((l) => l.id === req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Inquiry not found.' });
+
+    const planId: PlanId =
+      req.body?.planId === 'outright_build'
+        ? 'outright_build'
+        : req.body?.planId === 'growth_plan'
+        ? 'growth_plan'
+        : lead.planId || 'growth_plan';
+    const selectedAddons = normalizeAddonIds(req.body?.selectedAddons ?? lead.selectedAddons);
+    const est = estimateInquiryQuote({ planId, addonIds: selectedAddons });
+
+    const quotedSetup = Number.isFinite(Number(req.body?.quotedSetup))
+      ? Math.max(0, Number(req.body.quotedSetup))
+      : est.estimatedSetup;
+    const quotedMonthly = Number.isFinite(Number(req.body?.quotedMonthly))
+      ? Math.max(0, Number(req.body.quotedMonthly))
+      : est.estimatedMonthly;
+    const quoteNotes =
+      typeof req.body?.quoteNotes === 'string'
+        ? req.body.quoteNotes.trim().slice(0, 800)
+        : lead.quoteNotes || '';
+
+    lead.planId = planId;
+    lead.selectedAddons = selectedAddons;
+    lead.quotedSetup = quotedSetup;
+    lead.quotedMonthly = quotedMonthly;
+    lead.quoteNotes = quoteNotes;
+    lead.proposalToken = lead.proposalToken || `prop_${crypto.randomBytes(12).toString('hex')}`;
+    lead.proposalSentAt = formatTimestamp();
+    lead.status = 'quote_sent';
+    lead.updatedAt = formatToday();
+
+    const origin = getAppOrigin(req);
+    const proposalUrl = `${origin}/#proposal/${lead.proposalToken}`;
+    const rule = getAutomationRule('quote_sent');
+
+    const subject =
+      typeof req.body?.customSubject === 'string' && req.body.customSubject.trim()
+        ? req.body.customSubject.trim().slice(0, 200)
+        : renderEmailTemplate(
+            rule?.subjectTemplate || 'Your Custom Website Proposal for {{businessName}} is Ready',
+            {
+              businessName: lead.businessName,
+              contactName: lead.contactName || lead.businessName,
+              planName: PLANS[planId].name,
+              setupTotal: `$${quotedSetup.toFixed(0)}`,
+              monthlyTotal: `$${quotedMonthly.toFixed(0)}`,
+              proposalUrl,
+            }
+          );
+
+    const bodyText =
+      typeof req.body?.customBody === 'string' && req.body.customBody.trim()
+        ? req.body.customBody.trim().slice(0, 2000)
+        : renderEmailTemplate(
+            rule?.bodyTemplate ||
+              'Hi {{contactName}}, review and accept your proposal here: {{proposalUrl}}',
+            {
+              businessName: lead.businessName,
+              contactName: lead.contactName || lead.businessName,
+              planName: PLANS[planId].name,
+              setupTotal: `$${quotedSetup.toFixed(0)}`,
+              monthlyTotal: `$${quotedMonthly.toFixed(0)}`,
+              proposalUrl,
+            }
+          );
+
+    const comm = await dispatchEmail({
+      to: lead.email || lead.contact,
+      subject,
+      body: quoteNotes ? `${bodyText}\n\nCustom Scope Notes:\n${quoteNotes}` : bodyText,
+      channel: rule?.enabled ? 'auto_email' : 'owner_email',
+      trigger: 'quote_sent',
+    });
+    lead.communications = [comm, ...(lead.communications || [])];
+
+    return res.json({ lead, proposalUrl, communication: comm });
+  });
+
+  app.post('/api/owner/leads/:id/communicate', requireOwnerAuth, async (req, res) => {
+    const lead = ownerLeads.find((l) => l.id === req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Inquiry not found.' });
+
+    const subject =
+      typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 200) : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 2000) : '';
+    const to =
+      typeof req.body?.to === 'string' && req.body.to.trim()
+        ? req.body.to.trim().slice(0, 160)
+        : lead.email || lead.contact;
+
+    if (subject.length < 2 || body.length < 2) {
+      return res.status(400).json({ error: 'Enter both a subject and message body.' });
+    }
+
+    const comm = await dispatchEmail({
+      to,
+      subject,
+      body,
+      channel: 'owner_email',
+    });
+    lead.communications = [comm, ...(lead.communications || [])];
+    lead.updatedAt = formatToday();
+    return res.status(201).json({ lead, communication: comm });
+  });
+
+  app.post('/api/owner/leads/:id/send-contract', requireOwnerAuth, async (req, res) => {
+    const lead = ownerLeads.find((l) => l.id === req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Inquiry not found.' });
+    const origin = getAppOrigin(req);
+    const contract = await ensureTwelveMonthContractForLead(lead, origin, true);
+    return res.status(201).json({
+      lead,
+      contract,
+      contractUrl: contract ? `${origin}/#proposal/${contract.token}` : null,
+    });
+  });
+
+  app.post('/api/owner/leads/:id/accept-proposal', requireOwnerAuth, async (req, res) => {
+    const lead = ownerLeads.find((l) => l.id === req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Inquiry not found.' });
+    lead.proposalAcceptedAt = formatTimestamp();
+    lead.status = 'proposal_accepted';
+    lead.updatedAt = formatToday();
+
+    const origin = getAppOrigin(req);
+    let contract: DigitalContract | null = null;
+    const planId: PlanId =
+      lead.planId || (lead.preferredPlan.toLowerCase().includes('outright') ? 'outright_build' : 'growth_plan');
+    if (planId === 'growth_plan') {
+      contract = await ensureTwelveMonthContractForLead(lead, origin, false);
+    }
+
+    return res.json({ lead, contract });
+  });
+
+  // Public Client Proposal & Digital E-Signature Endpoints (high-entropy token gated)
+  app.get('/api/proposals/:token', (req, res) => {
+    const token = String(req.params.token || '').trim();
+    const lead = ownerLeads.find((l) => l.proposalToken === token);
+    const contract = digitalContracts.find((c) => c.token === token) || null;
+    if (!lead && !contract) {
+      return res.status(404).json({ error: 'Proposal or contract link not found.' });
+    }
+
+    const sanitizedProposal = lead
+      ? {
+          id: lead.id,
+          token: lead.proposalToken,
+          businessName: lead.businessName,
+          contactName: lead.contactName || lead.businessName,
+          email: lead.email || '',
+          phone: lead.phone || '',
+          trade: lead.trade,
+          baseCity: lead.baseCity,
+          planId:
+            lead.planId ||
+            (lead.preferredPlan.toLowerCase().includes('outright') ? 'outright_build' : 'growth_plan'),
+          preferredPlan: lead.preferredPlan,
+          selectedAddons: lead.selectedAddons || [],
+          scopeDetails: lead.scopeDetails || '',
+          quoteNotes: lead.quoteNotes || '',
+          quotedSetup: lead.quotedSetup ?? lead.estimatedSetup ?? 150,
+          quotedMonthly: lead.quotedMonthly ?? lead.estimatedMonthly ?? 149,
+          status: lead.status,
+          proposalSentAt: lead.proposalSentAt,
+          proposalAcceptedAt: lead.proposalAcceptedAt,
+          createdAt: lead.createdAt,
+        }
+      : null;
+
+    return res.json({ proposal: sanitizedProposal, contract });
+  });
+
+  app.post('/api/proposals/:token/accept', async (req, res) => {
+    const token = String(req.params.token || '').trim();
+    const lead = ownerLeads.find((l) => l.proposalToken === token);
+    if (!lead) {
+      return res.status(404).json({ error: 'Proposal not found.' });
+    }
+
+    const acceptedAt = formatTimestamp();
+    if (!lead.proposalAcceptedAt) {
+      lead.proposalAcceptedAt = acceptedAt;
+      lead.status = 'proposal_accepted';
+      lead.updatedAt = formatToday();
+      lead.communications = [
+        {
+          id: `comm_${crypto.randomBytes(4).toString('hex')}`,
+          channel: 'client_action',
+          to: 'Owner Portal',
+          subject: `Proposal Accepted by ${lead.businessName}`,
+          body: `${lead.contactName || lead.businessName} accepted the custom website proposal on ${acceptedAt}.`,
+          deliveryStatus: 'recorded',
+          createdAt: acceptedAt,
+        },
+        ...(lead.communications || []),
+      ];
+    }
+
+    const planId: PlanId =
+      lead.planId ||
+      (lead.preferredPlan.toLowerCase().includes('outright') ? 'outright_build' : 'growth_plan');
+    const origin = getAppOrigin(req);
+    let contract: DigitalContract | null = null;
+
+    // Automatically generate & dispatch the 12-month digital contract when Growth Plan proposal is accepted
+    if (planId === 'growth_plan') {
+      contract = await ensureTwelveMonthContractForLead(lead, origin, false);
+    }
+
+    return res.json({
+      accepted: true,
+      status: lead.status,
+      proposalAcceptedAt: lead.proposalAcceptedAt,
+      contract,
+    });
+  });
+
+  app.post('/api/owner/leads/:id/convert', requireOwnerAuth, async (req, res) => {
+    const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
     const lead = ownerLeads.find((l) => l.id === req.params.id);
     if (!lead) return res.status(404).json({ error: 'Lead not found.' });
 
     const planText = lead.preferredPlan.toLowerCase();
-    const isOutright = planText.includes('outright');
-    const inferredAddons: AddonId[] = [];
+    const isOutright = lead.planId ? lead.planId === 'outright_build' : planText.includes('outright');
+    const inferredAddons: AddonId[] = [...(lead.selectedAddons || [])];
     if (planText.includes('priority')) inferredAddons.push('priority_turnaround');
     if (planText.includes('3d logo')) inferredAddons.push('logo_3d');
     if (planText.includes('business card')) inferredAddons.push('business_cards');
@@ -1064,6 +2006,15 @@ async function startServer() {
     lead.status = 'converted';
     lead.updatedAt = formatToday();
 
+    const referralCode = generateClientReferralCode(
+      lead.contactName || lead.businessName,
+      lead.phone || lead.contact,
+      lead.businessName
+    );
+    const linkedContract = lead.contractId
+      ? digitalContracts.find((c) => c.id === lead.contractId)
+      : undefined;
+
     const newClient: AgencyClient = {
       id: `cli_${crypto.randomBytes(4).toString('hex')}`,
       businessName: lead.businessName,
@@ -1072,22 +2023,66 @@ async function startServer() {
       domain: `${lead.businessName.toLowerCase().replace(/[^a-z0-9]/g, '')}.site`,
       planId,
       planName: plan.name,
-      monthlyMrr: totals.monthlyAmount,
-      setupPaid: totals.dueToday,
+      monthlyMrr: lead.quotedMonthly ?? totals.monthlyAmount,
+      setupPaid: lead.quotedSetup ?? totals.dueToday,
       maintenanceActive: totals.includeMaintenance,
-      maintenanceMonthlyAmount: totals.maintenanceMonthlyAmount,
+      maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
       priorityTurnaround: totals.hasPriority,
       selectedAddons,
       status: 'onboarding',
       contact: lead.contact,
-      notes: lead.ownerNotes || 'Converted from 60-second custom preview request.',
+      contactName: lead.contactName || undefined,
+      email: lead.email || undefined,
+      phoneNumber: lead.phone || undefined,
+      referralCode,
+      ownerId: `owner_${referralCode.toLowerCase()}`,
+      notes: lead.quoteNotes || lead.ownerNotes || lead.scopeDetails || 'Converted from detailed quote inquiry.',
       referredByCode: lead.referralCode || undefined,
+      customerAccepted: true,
       buildAccepted: false,
+      contractId: linkedContract?.id,
+      contractStatus: linkedContract ? linkedContract.status : 'none',
       createdAt: formatToday(),
     };
     agencyClients.unshift(newClient);
+    clientSiteContents.set(newClient.id, createDefaultSiteContent(newClient));
 
-    // If this lead used a client referral code, advance referral to 'signed_up' (coupon still waits for build acceptance)
+    if (linkedContract) {
+      linkedContract.clientId = newClient.id;
+    }
+
+    directMessages.push({
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: newClient.id,
+      clientName: newClient.businessName,
+      referralCode,
+      senderRole: 'owner',
+      senderName: ownerUser,
+      body: `Welcome ${newClient.businessName}! Your inquiry has been accepted and your dedicated ADD Business Portal & direct communication line are now live.`,
+      category: 'build_approval',
+      createdAt: formatTimestamp(),
+    });
+
+    const kickoffRule = getAutomationRule('build_kickoff');
+    if (kickoffRule?.enabled && newClient.email) {
+      const subject = renderEmailTemplate(kickoffRule.subjectTemplate, {
+        businessName: newClient.businessName,
+        contactName: newClient.contactName || newClient.businessName,
+      });
+      const body = renderEmailTemplate(kickoffRule.bodyTemplate, {
+        businessName: newClient.businessName,
+        contactName: newClient.contactName || newClient.businessName,
+      });
+      const comm = await dispatchEmail({
+        to: newClient.email,
+        subject,
+        body,
+        channel: 'auto_email',
+        trigger: 'build_kickoff',
+      });
+      lead.communications = [comm, ...(lead.communications || [])];
+    }
+
     if (lead.referralCode) {
       const existingRef = referralRecords.find(
         (r) =>
@@ -1105,7 +2100,7 @@ async function startServer() {
       } else {
         referralRecords.unshift({
           id: `ref_${crypto.randomBytes(4).toString('hex')}`,
-          referrerUid: lead.referralCode === 'AM4821' ? 'demo_client_01' : lead.referralCode,
+          referrerUid: lead.referralCode,
           referralCode: lead.referralCode,
           referredBusinessName: lead.businessName,
           referredContact: lead.contact,
@@ -1121,10 +2116,15 @@ async function startServer() {
       }
     }
 
-    return res.status(201).json({ client: newClient, lead });
+    return res.status(201).json({
+      client: newClient,
+      lead,
+      siteContent: clientSiteContents.get(newClient.id),
+    });
   });
 
-  // Owner marks a referred customer as Signed Up (step 1 before build acceptance)
+  // --- REFERRAL REWARDS (50% OFF 1 MONTH OF $50/MO MAINTENANCE = $25) ---
+
   app.post('/api/owner/referrals/:id/mark-signed-up', requireOwnerAuth, (req, res) => {
     const refRecord = referralRecords.find((r) => r.id === req.params.id);
     if (!refRecord) return res.status(404).json({ error: 'Referral record not found.' });
@@ -1136,7 +2136,6 @@ async function startServer() {
     return res.json({ referral: refRecord });
   });
 
-  // Owner accepts the referred customer's site build -> unlocks 1 Free Month Maintenance Coupon for the referrer
   app.post('/api/owner/referrals/:id/accept-build', requireOwnerAuth, (req, res) => {
     const refRecord = referralRecords.find((r) => r.id === req.params.id);
     if (!refRecord) return res.status(404).json({ error: 'Referral record not found.' });
@@ -1155,13 +2154,15 @@ async function startServer() {
     refRecord.buildAccepted = true;
     if (canUnlockReferralCoupon(refRecord)) {
       const couponId = `cpn_${crypto.randomBytes(4).toString('hex')}`;
-      const couponCode = `FREE-MAINT-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const couponCode = `MAINT50-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
       const newCoupon: MaintenanceCoupon = {
         id: couponId,
         ownerId: refRecord.referrerUid,
         code: couponCode,
         referralCode: refRecord.referralCode,
         referredBusinessName: refRecord.referredBusinessName,
+        discountPercent: MAINTENANCE_REWARD_DISCOUNT_PERCENT,
+        discountedPrice: MAINTENANCE_REWARD_DISCOUNTED_PRICE,
         status: 'available',
         redemptionMode: 'none',
         createdAt: formatToday(),
@@ -1188,7 +2189,6 @@ async function startServer() {
     return res.status(400).json({ error: 'Referral is not eligible for coupon issuance yet.' });
   });
 
-  // Client-scoped Rewards & Maintenance Coupons API (strictly scoped by client's personal referralCode)
   app.get('/api/rewards/by-code/:code', (req, res) => {
     const code = normalizeReferralCode(String(req.params.code || ''));
     if (!isValidReferralCodeFormat(code)) {
@@ -1221,10 +2221,12 @@ async function startServer() {
       return res.status(404).json({ error: 'Maintenance coupon not found for this account.' });
     }
     if (coupon.status !== 'available') {
-      return res.status(409).json({ error: 'This maintenance coupon has already been redeemed.' });
+      return res.status(409).json({ error: 'This 50%-off maintenance coupon has already been redeemed.' });
     }
 
     coupon.status = 'redeemed';
+    coupon.discountPercent = MAINTENANCE_REWARD_DISCOUNT_PERCENT;
+    coupon.discountedPrice = MAINTENANCE_REWARD_DISCOUNTED_PRICE;
     coupon.redemptionMode = hasActiveMaintenance
       ? 'subscription_month_credit'
       : 'standalone_one_time_pass';
@@ -1238,20 +2240,54 @@ async function startServer() {
     return res.json({ coupon });
   });
 
-  // Public inbound preview request intake (visible inside Owner Portal)
-  app.post('/api/leads/public', (req, res) => {
+  // --- PUBLIC DETAILED PROJECT QUOTE INQUIRY (SKIP THE SHOP STYLE) ---
+
+  app.post('/api/leads/public', async (req, res) => {
     const businessName =
       typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 120) : '';
+    const contactName =
+      typeof req.body?.contactName === 'string' ? req.body.contactName.trim().slice(0, 100) : '';
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+    const phone =
+      typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 40) : '';
     const trade =
       typeof req.body?.trade === 'string' ? req.body.trade.trim().slice(0, 80) : '';
     const baseCity =
       typeof req.body?.baseCity === 'string' ? req.body.baseCity.trim().slice(0, 100) : '';
-    const contact =
+    const rawContact =
       typeof req.body?.contact === 'string' ? req.body.contact.trim().slice(0, 100) : '';
+    const contact = rawContact || [email, phone].filter(Boolean).join(' · ').slice(0, 100);
+
+    const planId: PlanId =
+      req.body?.planId === 'outright_build'
+        ? 'outright_build'
+        : req.body?.planId === 'growth_plan'
+        ? 'growth_plan'
+        : typeof req.body?.preferredPlan === 'string' &&
+          req.body.preferredPlan.toLowerCase().includes('outright')
+        ? 'outright_build'
+        : 'growth_plan';
+
+    const selectedAddons = normalizeAddonIds(req.body?.selectedAddons);
+    const est = estimateInquiryQuote({ planId, addonIds: selectedAddons });
+
     const preferredPlan =
-      typeof req.body?.preferredPlan === 'string'
-        ? req.body.preferredPlan.trim().slice(0, 120)
-        : 'Zero-Down Growth Plan ($150 Setup + $149/mo · 12-Month Contract)';
+      typeof req.body?.preferredPlan === 'string' && req.body.preferredPlan.trim()
+        ? req.body.preferredPlan.trim().slice(0, 160)
+        : `${est.planName}${est.addonSummary ? ` + ${est.addonSummary}` : ''}`;
+
+    const scopeDetails =
+      typeof req.body?.scopeDetails === 'string' ? req.body.scopeDetails.trim().slice(0, 1000) : '';
+    const currentWebsite =
+      typeof req.body?.currentWebsite === 'string'
+        ? req.body.currentWebsite.trim().slice(0, 160)
+        : '';
+    const targetTimeline =
+      typeof req.body?.targetTimeline === 'string'
+        ? req.body.targetTimeline.trim().slice(0, 80)
+        : '';
+
     const rawReferralCode =
       typeof req.body?.referralCode === 'string' ? req.body.referralCode : '';
     const normalizedRef = rawReferralCode.trim() ? normalizeReferralCode(rawReferralCode) : '';
@@ -1266,26 +2302,67 @@ async function startServer() {
       });
     }
 
+    const proposalToken = `prop_${crypto.randomBytes(12).toString('hex')}`;
     const lead: PreviewLead = {
       id: `lead_${crypto.randomBytes(4).toString('hex')}`,
       ownerId: 'owner',
       businessName,
+      contactName: contactName || undefined,
+      email: email || undefined,
+      phone: phone || undefined,
       trade,
       baseCity,
       contact,
+      planId,
       preferredPlan,
+      selectedAddons,
+      scopeDetails: scopeDetails || undefined,
+      currentWebsite: currentWebsite || undefined,
+      targetTimeline: targetTimeline || undefined,
+      estimatedSetup: est.estimatedSetup,
+      estimatedMonthly: est.estimatedMonthly,
+      quotedSetup: est.estimatedSetup,
+      quotedMonthly: est.estimatedMonthly,
+      proposalToken,
+      contractStatus: 'none',
       referralCode: normalizedRef || undefined,
       status: 'new',
       ownerNotes: '',
+      communications: [],
       createdAt: formatToday(),
       updatedAt: formatToday(),
     };
+
+    // Auto-Emailer: Inquiry Confirmation Auto-Reply
+    const autoRule = getAutomationRule('inquiry_received');
+    if (autoRule?.enabled) {
+      const origin = getAppOrigin(req);
+      const proposalUrl = `${origin}/#proposal/${proposalToken}`;
+      const vars = {
+        businessName,
+        contactName: contactName || businessName,
+        baseCity,
+        planName: est.planName,
+        setupTotal: `$${est.estimatedSetup.toFixed(0)}`,
+        monthlyTotal: `$${est.estimatedMonthly.toFixed(0)}`,
+        proposalUrl,
+      };
+      const comm = await dispatchEmail({
+        to: email || contact,
+        subject: renderEmailTemplate(autoRule.subjectTemplate, vars),
+        body: renderEmailTemplate(autoRule.bodyTemplate, vars),
+        channel: 'auto_email',
+        trigger: 'inquiry_received',
+      });
+      lead.communications = [comm];
+    }
+
     ownerLeads.unshift(lead);
 
     if (normalizedRef) {
       referralRecords.unshift({
         id: `ref_${crypto.randomBytes(4).toString('hex')}`,
-        referrerUid: normalizedRef === 'AM4821' ? 'demo_client_01' : normalizedRef,
+        referrerUid: normalizedRef,
         referralCode: normalizedRef,
         referredBusinessName: businessName,
         referredContact: contact,
@@ -1299,7 +2376,15 @@ async function startServer() {
       });
     }
 
-    return res.status(201).json({ ok: true, id: lead.id, referralTracked: Boolean(normalizedRef) });
+    return res.status(201).json({
+      ok: true,
+      id: lead.id,
+      proposalToken,
+      estimatedSetup: est.estimatedSetup,
+      estimatedMonthly: est.estimatedMonthly,
+      referralTracked: Boolean(normalizedRef),
+      autoEmailSent: Boolean(autoRule?.enabled),
+    });
   });
 
   // --- PUBLIC TESTIMONIALS (GOOGLE & WEBSITE REVIEWS) API ---
@@ -1347,7 +2432,7 @@ async function startServer() {
 
   // --- PUBLIC CONTACT US INQUIRY API (ROUTES INTO OWNER PORTAL LEADS INBOX) ---
 
-  app.post('/api/contact', (req, res) => {
+  app.post('/api/contact', async (req, res) => {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
     const businessName =
       typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 120) : '';
@@ -1362,19 +2447,60 @@ async function startServer() {
       return res.status(400).json({ error: check.error });
     }
 
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailOrPhone);
+    const proposalToken = `prop_${crypto.randomBytes(12).toString('hex')}`;
     const lead: PreviewLead = {
       id: `contact_${crypto.randomBytes(4).toString('hex')}`,
       ownerId: 'owner',
       businessName: businessName || name,
+      contactName: name,
+      email: isEmail ? emailOrPhone : undefined,
+      phone: !isEmail ? emailOrPhone : undefined,
       trade: `Contact Us · ${topic}`,
       baseCity: 'Direct Website Inquiry',
       contact: `${name} (${emailOrPhone})`.slice(0, 100),
+      planId: 'growth_plan',
       preferredPlan: topic.slice(0, 120),
+      scopeDetails: message.slice(0, 1000),
+      estimatedSetup: 150,
+      estimatedMonthly: 149,
+      quotedSetup: 150,
+      quotedMonthly: 149,
+      proposalToken,
+      contractStatus: 'none',
       status: 'new',
       ownerNotes: message.slice(0, 400),
+      communications: [],
       createdAt: formatToday(),
       updatedAt: formatToday(),
     };
+
+    const autoRule = getAutomationRule('inquiry_received');
+    if (autoRule?.enabled) {
+      const comm = await dispatchEmail({
+        to: emailOrPhone,
+        subject: renderEmailTemplate(autoRule.subjectTemplate, {
+          businessName: lead.businessName,
+          contactName: name,
+          baseCity: 'your area',
+          planName: topic,
+          setupTotal: '$150',
+          monthlyTotal: '$149',
+        }),
+        body: renderEmailTemplate(autoRule.bodyTemplate, {
+          businessName: lead.businessName,
+          contactName: name,
+          baseCity: 'your area',
+          planName: topic,
+          setupTotal: '$150',
+          monthlyTotal: '$149',
+        }),
+        channel: 'auto_email',
+        trigger: 'inquiry_received',
+      });
+      lead.communications = [comm];
+    }
+
     ownerLeads.unshift(lead);
     return res.status(201).json({ ok: true, id: lead.id });
   });
@@ -1593,7 +2719,7 @@ async function startServer() {
               product_data: {
                 name:
                   plan.id === 'outright_build'
-                    ? 'Website Maintenance Subscription (Month 1 FREE)'
+                    ? 'Website Maintenance Subscription ($50/mo · Month 1 FREE)'
                     : `${plan.name} — Monthly Plan (12-Mo Contract · Maintenance Included)`,
                 description: totals.maintenanceSummary,
               },
@@ -1654,7 +2780,6 @@ async function startServer() {
       const sessionRef = `add_sub_${crypto.randomBytes(8).toString('hex')}`;
       const nextBillingDate = computeNextBillingDate();
 
-      // Record subscription payment in Owner Portal revenue ledger
       gatewayTransactions.unshift({
         id: `tx_${crypto.randomBytes(4).toString('hex')}`,
         businessName,

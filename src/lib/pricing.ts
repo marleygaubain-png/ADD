@@ -13,8 +13,8 @@ export const PRIORITY_TURNAROUND_FEE = 150;
 export const FOUNDING_CLIENT_LIMIT = 10;
 export const LAUNCH_PROMO_CODE = 'LAUNCH10';
 export const LAUNCH_DISCOUNT_PERCENT = 25;
-export const MAINTENANCE_MONTHLY_RATE = 100;
-export const FULL_MAINTENANCE_MONTHLY_RATE = 133;
+export const MAINTENANCE_MONTHLY_RATE = 50;
+export const FULL_MAINTENANCE_MONTHLY_RATE = 50;
 export const POST_CONTRACT_MAINTENANCE_RATE = 50;
 
 export function computeFullPriceFromSale(
@@ -198,25 +198,25 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     name: 'The Outright Build',
     audience: '25% OFF Launch Sale · Code LAUNCH10 · First 10 Clients',
     tagline:
-      'Own your custom booking and quoting platform outright with Month 1 FREE bug fixes and optional cancel-anytime maintenance.',
+      'Own your custom booking and quoting platform outright with Month 1 FREE bug fixes and optional $50/mo cancel-anytime maintenance.',
     setupLabel:
-      '50% build deposit today ($600 vs $800 full), 50% at launch · 1st month FREE bug fixes · Optional $100/mo maintenance',
+      '50% build deposit today ($600 vs $800 full), 50% at launch · 1st month FREE bug fixes · Optional $50/mo maintenance',
     dueTodayAmount: 600,
     fullDueTodayAmount: 800,
     fullBuildTotal: 1200,
     regularBuildTotal: 1600,
     monthlyAmount: 0,
     fullMonthlyAmount: 0,
-    billingCadence: '$1,200 one-time (Reg. $1,600) · 1st Mo Free → Opt. $100/mo',
+    billingCadence: '$1,200 one-time (Reg. $1,600) · 1st Mo Free → Opt. $50/mo',
     turnaroundNote: '2-week standard turnaround (Priority Express +$150)',
-    termNote: '25% OFF with code LAUNCH10 · 1st month bug fixes FREE · Optional $100/mo maintenance',
+    termNote: '25% OFF with code LAUNCH10 · 1st month bug fixes FREE · Optional $50/mo maintenance',
     badgeText: 'ON SALE · 25% OFF · First 10 Clients',
     features: [
       'Custom quoting, smart scope add-ons & flexible 1-hr / 2-hr slot locking',
-      'Private client account with your own booking queue, calendar & live engine editor',
+      'Private client account with contract tracking, delivered files & direct ADD messaging',
       'Tailored intake logic for your exact business type (in-shop, remote, or on-site)',
       'First month FREE after launch for bug fixes, tuning & launch adjustments',
-      'Optional $100/mo Website Maintenance subscription (Reg. $133/mo) — cancel anytime',
+      'Simple $50/mo Website Maintenance subscription across the board — cancel anytime',
       '100% codebase & domain ownership upon launch payment',
     ],
     ctaLabel: 'Start Outright Build ($600 Deposit · 25% OFF)',
@@ -226,9 +226,9 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     name: 'Zero-Down Growth Plan',
     audience: '25% OFF Launch Sale · Code LAUNCH10 · 12-Month Contract',
     tagline:
-      'Launch for $150 upfront (Reg. $200) and $149/mo (Reg. $199/mo) with website maintenance included all 12 months—then just $50/mo until canceled.',
+      'Launch for $150 upfront (Reg. $200) and $149/mo (Reg. $199/mo) on a 12-month contract with $50/mo maintenance included—then $50/mo until canceled.',
     setupLabel:
-      '$150 one-time setup fee today (Reg. $200) + $149/mo (Reg. $199/mo · 12 mos, maintenance included) → $50/mo after',
+      '$150 one-time setup fee today (Reg. $200) + $149/mo (Reg. $199/mo · 12-mo contract, maintenance included) → $50/mo after',
     dueTodayAmount: 150,
     fullDueTodayAmount: 200,
     monthlyAmount: 149,
@@ -239,9 +239,9 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     badgeText: 'ON SALE · 25% OFF · Most Popular',
     features: [
       'Complete custom booking website with flexible time slots & 1-hr / 2-hr blocks',
-      'Private client account with your own job queue, calendar & 2-way quote approvals',
-      'Website maintenance ($100/mo value) INCLUDED for all 12 contract months',
-      'After Month 12, maintenance continues at just $50/mo until canceled',
+      'Private client account with contract countdown, delivered brand assets & direct ADD support',
+      'Website maintenance ($50/mo value) INCLUDED for all 12 contract months',
+      'After Month 12, maintenance continues at the flat $50/mo rate until canceled',
       '2-week standard build turnaround (upgrade to Priority Express for +$150)',
       'Flexible option to buy out your codebase outright anytime',
     ],
@@ -289,16 +289,13 @@ export function calculateCheckoutTotals(params: {
   const includeMaintenance = params.includeMaintenance ?? true;
   const isOutright = params.planId === 'outright_build';
 
-  // Upfront build: 1st month FREE for bug fixes -> optional $100/mo maintenance (Reg. $133/mo)
-  // 12-Month contract: maintenance INCLUDED during months 1-12 -> continues at $50/mo after contract until canceled
+  // Simplified flat $50/mo maintenance across the board:
+  // - Outright build: Month 1 FREE for bug fixes -> optional $50/mo maintenance (cancel anytime)
+  // - 12-Month contract: maintenance INCLUDED during months 1-12 -> continues at $50/mo after contract until canceled
   const maintenanceFirstMonthFree = isOutright;
-  const activeMaintenanceRate = launchApplied
-    ? MAINTENANCE_MONTHLY_RATE
-    : FULL_MAINTENANCE_MONTHLY_RATE;
-  const maintenancePostContractRate = isOutright
-    ? activeMaintenanceRate
-    : POST_CONTRACT_MAINTENANCE_RATE;
-  const maintenanceMonthlyAmount = includeMaintenance ? maintenancePostContractRate : 0;
+  const activeMaintenanceRate = MAINTENANCE_MONTHLY_RATE;
+  const maintenancePostContractRate = POST_CONTRACT_MAINTENANCE_RATE;
+  const maintenanceMonthlyAmount = includeMaintenance ? activeMaintenanceRate : 0;
   const maintenanceStatus: MaintenanceStatus = !includeMaintenance
     ? 'canceled'
     : isOutright
@@ -307,7 +304,7 @@ export function calculateCheckoutTotals(params: {
 
   const fullMonthlyAmount = isOutright
     ? includeMaintenance
-      ? FULL_MAINTENANCE_MONTHLY_RATE
+      ? MAINTENANCE_MONTHLY_RATE
       : 0
     : plan.fullMonthlyAmount;
   const monthlyAmount = isOutright
@@ -322,7 +319,7 @@ export function calculateCheckoutTotals(params: {
       ? `Month 1 FREE (bug fixes), then $${activeMaintenanceRate}/mo (cancel anytime)`
       : 'Month 1 FREE bug fixes only ($0/mo after)'
     : includeMaintenance
-    ? `Included in 12-mo contract → $${POST_CONTRACT_MAINTENANCE_RATE}/mo after (cancel anytime)`
+    ? `Included in 12-mo contract → $${maintenancePostContractRate}/mo after (cancel anytime)`
     : 'Included in 12-mo contract (post-contract renewal off)';
 
   return {

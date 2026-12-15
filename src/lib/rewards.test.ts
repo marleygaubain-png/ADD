@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAINTENANCE_REWARD_DISCOUNTED_PRICE,
+  MAINTENANCE_REWARD_DISCOUNT_PERCENT,
   canUnlockReferralCoupon,
   computeRewardsSummary,
   determineRedemptionMode,
@@ -15,7 +17,6 @@ test('generateClientReferralCode creates XX#### code from first/last initials an
   assert.equal(generateClientReferralCode('Marley Aubain', '(801) 555-1900'), 'MA1900');
   assert.equal(generateClientReferralCode('Alex Mercer', '801-555-4821'), 'AM4821');
   assert.equal(generateClientReferralCode('Jordan', '+1 (385) 555-7742'), 'JO7742');
-  // Deterministic 4-digit fallback when phone is not provided yet
   const fallbackCode = generateClientReferralCode('Alex Mercer', '', 'demo_client_01');
   assert.match(fallbackCode, /^AM\d{4}$/);
   assert.equal(isValidReferralCodeFormat('MA1900'), true);
@@ -40,26 +41,29 @@ test('canUnlockReferralCoupon requires BOTH customer signup AND accepted site bu
     canUnlockReferralCoupon({ signedUp: true, buildAccepted: true, couponIssued: false }),
     true
   );
-  // Prevent duplicate issuance
   assert.equal(
     canUnlockReferralCoupon({ signedUp: true, buildAccepted: true, couponIssued: true }),
     false
   );
 });
 
-test('redeemMaintenanceCouponRecord works both for subscribed clients and non-subscribed one-time coupon users', () => {
+test('redeemMaintenanceCouponRecord applies 50% off ($25 instead of $50/mo) for both subscribed and non-subscribed clients', () => {
+  assert.equal(MAINTENANCE_REWARD_DISCOUNT_PERCENT, 50);
+  assert.equal(MAINTENANCE_REWARD_DISCOUNTED_PRICE, 25);
+
   const baseCoupon: MaintenanceCoupon = {
     id: 'cpn_01',
     ownerId: 'u1',
-    code: 'FREE-MAINT-8821',
-    referralCode: 'ADD-APEX-01',
+    code: 'MAINT50-8821',
+    referralCode: 'AM4821',
     referredBusinessName: 'RidgeLine Exterior Co.',
+    discountPercent: 50,
+    discountedPrice: 25,
     status: 'available',
     redemptionMode: 'none',
     createdAt: 'Dec 12, 2026',
   };
 
-  // Case 1: Client has NO subscription (or canceled maintenance) -> One-time 30-day standalone coupon
   assert.equal(determineRedemptionMode(null), 'standalone_one_time_pass');
   const unsubscribedRedeem = redeemMaintenanceCouponRecord({
     coupon: baseCoupon,
@@ -70,6 +74,8 @@ test('redeemMaintenanceCouponRecord works both for subscribed clients and non-su
   assert.equal(unsubscribedRedeem.ok, true);
   if (unsubscribedRedeem.ok) {
     assert.equal(unsubscribedRedeem.updated.status, 'redeemed');
+    assert.equal(unsubscribedRedeem.updated.discountPercent, 50);
+    assert.equal(unsubscribedRedeem.updated.discountedPrice, 25);
     assert.equal(unsubscribedRedeem.updated.redemptionMode, 'standalone_one_time_pass');
     assert.ok(unsubscribedRedeem.updated.validUntil);
     assert.equal(
@@ -77,7 +83,6 @@ test('redeemMaintenanceCouponRecord works both for subscribed clients and non-su
       'Update holiday hours and seasonal pricing banner'
     );
 
-    // Re-redeeming an already redeemed coupon is blocked
     const duplicate = redeemMaintenanceCouponRecord({
       coupon: unsubscribedRedeem.updated,
       subscription: null,
@@ -85,16 +90,15 @@ test('redeemMaintenanceCouponRecord works both for subscribed clients and non-su
     assert.equal(duplicate.ok, false);
   }
 
-  // Case 2: Client has active maintenance subscription -> Credits 1 month of subscription billing
   const activeSub: SubscriptionRecord = {
     ownerId: 'u1',
     planId: 'outright_build',
     planName: 'The Outright Build',
     status: 'active',
     setupFee: 600,
-    monthlyAmount: 100,
+    monthlyAmount: 50,
     maintenanceStatus: 'active',
-    maintenanceMonthlyAmount: 100,
+    maintenanceMonthlyAmount: 50,
     billingEmail: 'test@example.com',
     cardBrand: 'Visa',
     cardLast4: '4242',
@@ -111,6 +115,8 @@ test('redeemMaintenanceCouponRecord works both for subscribed clients and non-su
   assert.equal(subscribedRedeem.ok, true);
   if (subscribedRedeem.ok) {
     assert.equal(subscribedRedeem.updated.redemptionMode, 'subscription_month_credit');
+    assert.equal(subscribedRedeem.updated.discountPercent, 50);
+    assert.equal(subscribedRedeem.updated.discountedPrice, 25);
   }
 });
 
@@ -119,7 +125,7 @@ test('computeRewardsSummary accurately tallies available, redeemed, and pending 
     {
       id: 'ref_1',
       referrerUid: 'u1',
-      referralCode: 'ADD-APEX-01',
+      referralCode: 'AM4821',
       referredBusinessName: 'Wasatch Detailing',
       status: 'build_accepted',
       signedUp: true,
@@ -130,7 +136,7 @@ test('computeRewardsSummary accurately tallies available, redeemed, and pending 
     {
       id: 'ref_2',
       referrerUid: 'u1',
-      referralCode: 'ADD-APEX-01',
+      referralCode: 'AM4821',
       referredBusinessName: 'Peak Roof Wash',
       status: 'signed_up',
       signedUp: true,
@@ -143,9 +149,11 @@ test('computeRewardsSummary accurately tallies available, redeemed, and pending 
     {
       id: 'cpn_1',
       ownerId: 'u1',
-      code: 'FREE-MAINT-1001',
-      referralCode: 'ADD-APEX-01',
+      code: 'MAINT50-1001',
+      referralCode: 'AM4821',
       referredBusinessName: 'Wasatch Detailing',
+      discountPercent: 50,
+      discountedPrice: 25,
       status: 'available',
       redemptionMode: 'none',
       createdAt: 'Dec 10, 2026',
@@ -155,6 +163,8 @@ test('computeRewardsSummary accurately tallies available, redeemed, and pending 
   assert.equal(summary.availableCoupons, 1);
   assert.equal(summary.redeemedCoupons, 0);
   assert.equal(summary.totalMonthsEarned, 1);
+  assert.equal(summary.discountPercent, 50);
+  assert.equal(summary.discountedPrice, 25);
   assert.equal(summary.pendingReferrals, 1);
   assert.equal(summary.acceptedReferrals, 1);
 });

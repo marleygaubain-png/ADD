@@ -23,6 +23,7 @@ import { Navbar } from './components/Navbar';
 import { MarketingSite } from './components/MarketingSite';
 import { Dashboard } from './components/Dashboard';
 import { OwnerPortal } from './components/OwnerPortal';
+import { ProposalSignView } from './components/ProposalSignView';
 import { AuthModal } from './components/AuthModal';
 import { ChatAssistant } from './components/ChatAssistant';
 import {
@@ -46,6 +47,7 @@ import {
   buildCleanSiteUrl,
   isOwnerPortalUrl,
   parseMarketingPageFromHash,
+  parseProposalTokenFromHash,
 } from './lib/portalRoute';
 import type {
   AddonId,
@@ -53,6 +55,8 @@ import type {
   BookingEngineConfig,
   ClientDeliverable,
   DashboardTab,
+  DigitalContract,
+  DirectMessage,
   InvoiceRecord,
   MaintenanceCoupon,
   MaintenanceStatus,
@@ -76,13 +80,19 @@ const PAGE_TITLES: Record<MarketingPage, string> = {
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [view, setView] = useState<AppView>(() =>
-    typeof window !== 'undefined' && isOwnerPortalUrl(window.location.hash, window.location.search)
-      ? 'owner'
-      : 'marketing'
+  const [proposalToken, setProposalToken] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseProposalTokenFromHash(window.location.hash) : null
   );
+  const [view, setView] = useState<AppView>(() => {
+    if (typeof window === 'undefined') return 'marketing';
+    if (parseProposalTokenFromHash(window.location.hash)) return 'proposal';
+    if (isOwnerPortalUrl(window.location.hash, window.location.search)) return 'owner';
+    return 'marketing';
+  });
   const [marketingPage, setMarketingPage] = useState<MarketingPage>(() =>
-    typeof window !== 'undefined' && !isOwnerPortalUrl(window.location.hash, window.location.search)
+    typeof window !== 'undefined' &&
+    !isOwnerPortalUrl(window.location.hash, window.location.search) &&
+    !parseProposalTokenFromHash(window.location.hash)
       ? parseMarketingPageFromHash(window.location.hash)
       : 'home'
   );
@@ -97,7 +107,7 @@ export default function App() {
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [ownerUsername, setOwnerUsername] = useState<string | null>(null);
 
-  // Customer-only Account State (strictly isolated to THIS customer's ADD contract, billing, add-ons, deliverables, and rewards)
+  // Customer-only Account State (strictly isolated to THIS customer's ADD contract, billing, add-ons, deliverables, messages, and rewards)
   const [engine, setEngine] = useState<BookingEngineConfig>(() =>
     createDefaultEngineConfig(DEMO_USER.uid)
   );
@@ -118,6 +128,8 @@ export default function App() {
     createSeedDeliverables(DEMO_USER.uid, DEMO_USER.referralCode || 'AM4821', DEMO_USER.email)
   );
   const [firestoreDeliverables, setFirestoreDeliverables] = useState<ClientDeliverable[]>([]);
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
+  const [clientContracts, setClientContracts] = useState<DigitalContract[]>([]);
 
   const clientReferralCode = useMemo(() => {
     if (!user) return DEMO_USER.referralCode || 'AM4821';
@@ -183,14 +195,60 @@ export default function App() {
     []
   );
 
-  // Sync standalone /#owner URL hash AND multi-page marketing hashes
+  const refreshDirectMessages = useCallback(
+    async (account: { referralCode: string; email?: string; ownerId?: string }) => {
+      const params = new URLSearchParams();
+      if (account.referralCode) params.set('referralCode', account.referralCode);
+      if (account.email) params.set('email', account.email);
+      if (account.ownerId) params.set('ownerId', account.ownerId);
+      if (!params.toString()) return;
+      try {
+        const res = await fetch(`/api/messages/by-account?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.messages)) {
+          setDirectMessages(data.messages);
+        }
+      } catch {
+        // Keep current messages if server temporarily unreachable
+      }
+    },
+    []
+  );
+
+  const refreshClientContracts = useCallback(
+    async (account: { email?: string; businessName?: string }) => {
+      const params = new URLSearchParams();
+      if (account.email) params.set('email', account.email);
+      if (account.businessName) params.set('businessName', account.businessName);
+      if (!params.toString()) return;
+      try {
+        const res = await fetch(`/api/contracts/by-account?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.contracts)) {
+          setClientContracts(data.contracts);
+        }
+      } catch {
+        // Keep current contracts if server temporarily unreachable
+      }
+    },
+    []
+  );
+
+  // Sync standalone /#owner, /#proposal/<token>, AND multi-page marketing hashes
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (isOwnerPortalUrl(window.location.hash, window.location.search)) {
+    const initialProposal = parseProposalTokenFromHash(window.location.hash);
+    if (initialProposal) {
+      setProposalToken(initialProposal);
+      setView('proposal');
+    } else if (isOwnerPortalUrl(window.location.hash, window.location.search)) {
       if (window.location.hash.toLowerCase() !== '#owner') {
         const cleanBase = buildCleanSiteUrl(window.location.pathname, window.location.search);
         window.history.replaceState(null, '', `${cleanBase}#owner`);
       }
+      setProposalToken(null);
       setView('owner');
     } else if (params.get('autostart') === '1') {
       setUser(DEMO_USER);
@@ -200,11 +258,18 @@ export default function App() {
     }
 
     const handleHashChange = () => {
-      if (isOwnerPortalUrl(window.location.hash, window.location.search)) {
+      const nextProposal = parseProposalTokenFromHash(window.location.hash);
+      if (nextProposal) {
+        setProposalToken(nextProposal);
+        setView('proposal');
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      } else if (isOwnerPortalUrl(window.location.hash, window.location.search)) {
+        setProposalToken(null);
         setView('owner');
       } else {
+        setProposalToken(null);
         setMarketingPage(parseMarketingPageFromHash(window.location.hash));
-        setView((prev) => (prev === 'owner' ? 'marketing' : prev));
+        setView((prev) => (prev === 'owner' || prev === 'proposal' ? 'marketing' : prev));
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       }
     };
@@ -213,10 +278,12 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Keep browser tab title distinct for standalone /#owner, My Account, and each public page
+  // Keep browser tab title distinct for standalone /#owner, /#proposal, My Account, and each public page
   useEffect(() => {
     if (view === 'owner') {
       document.title = 'Owner Portal | Aubain Design and Digital (ADD)';
+    } else if (view === 'proposal') {
+      document.title = 'Proposal & 12-Month Contract | Aubain Design and Digital (ADD)';
     } else if (view === 'dashboard') {
       document.title = 'My Account | Aubain Design and Digital (ADD)';
     } else {
@@ -225,6 +292,7 @@ export default function App() {
   }, [view, marketingPage]);
 
   const handleNavigatePage = (page: MarketingPage) => {
+    setProposalToken(null);
     setMarketingPage(page);
     setView('marketing');
     const cleanBase = buildCleanSiteUrl(window.location.pathname, window.location.search);
@@ -238,8 +306,17 @@ export default function App() {
   const handleLeaveOwnerPortal = () => {
     const cleanUrl = buildCleanSiteUrl(window.location.pathname, window.location.search);
     window.history.pushState(null, '', cleanUrl);
+    setProposalToken(null);
     setMarketingPage('home');
     setView('marketing');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handleOpenProposal = (token: string) => {
+    const cleanBase = buildCleanSiteUrl(window.location.pathname, window.location.search);
+    window.history.pushState(null, '', `${cleanBase}#proposal/${token}`);
+    setProposalToken(token);
+    setView('proposal');
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
@@ -294,7 +371,7 @@ export default function App() {
     return unsubscribe;
   }, [authReady, user?.uid, user?.isDemo]);
 
-  // Sync client-scoped referral progress AND owner-uploaded deliverables whenever viewing My Account
+  // Sync client-scoped referral progress, owner-uploaded deliverables, direct messages, and contracts
   useEffect(() => {
     if (!user || view !== 'dashboard') return;
     void refreshRewards(clientReferralCode);
@@ -303,7 +380,28 @@ export default function App() {
       email: user.email,
       ownerId: user.uid,
     });
-  }, [user?.uid, user?.email, view, dashboardTab, clientReferralCode, refreshRewards, refreshDeliverables]);
+    void refreshDirectMessages({
+      referralCode: clientReferralCode,
+      email: user.email,
+      ownerId: user.uid,
+    });
+    void refreshClientContracts({
+      email: user.email,
+      businessName: user.businessName || engine.businessName,
+    });
+  }, [
+    user?.uid,
+    user?.email,
+    user?.businessName,
+    engine.businessName,
+    view,
+    dashboardTab,
+    clientReferralCode,
+    refreshRewards,
+    refreshDeliverables,
+    refreshDirectMessages,
+    refreshClientContracts,
+  ]);
 
   // Verify returning Stripe Checkout session if present in query params
   useEffect(() => {
@@ -607,13 +705,21 @@ export default function App() {
     setView('dashboard');
   };
 
-  // Public preview inquiries go strictly to the agency server (/api/leads/public -> /#owner Owner Portal)
+  // Public detailed quote inquiries (Skip-The-Shop style) go strictly to the agency server (/api/leads/public -> /#owner)
   const handleSubmitLead = async (lead: {
     businessName: string;
+    contactName?: string;
+    email?: string;
+    phone?: string;
     trade: string;
     baseCity: string;
     contact: string;
+    planId?: PlanId;
     preferredPlan: string;
+    selectedAddons?: AddonId[];
+    scopeDetails?: string;
+    currentWebsite?: string;
+    targetTimeline?: string;
     referralCode?: string;
   }) => {
     const res = await fetch('/api/leads/public', {
@@ -621,10 +727,39 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(lead),
     });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || 'Unable to submit preview request.');
+      throw new Error(data.error || 'Unable to submit detailed quote inquiry.');
     }
+    return data as {
+      ok: boolean;
+      id?: string;
+      proposalToken?: string;
+      estimatedSetup?: number;
+      estimatedMonthly?: number;
+      referralTracked?: boolean;
+      autoEmailSent?: boolean;
+    };
+  };
+
+  const handleSendClientMessage = async (body: string) => {
+    if (!user) return;
+    const res = await fetch('/api/messages/client', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        referralCode: clientReferralCode,
+        senderName: user.displayName || user.businessName || 'Client',
+        businessName: user.businessName || engine.businessName || 'My Business',
+        email: user.email,
+        body,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.message) {
+      throw new Error(data?.error || 'Could not send message.');
+    }
+    setDirectMessages((prev) => [...prev, data.message as DirectMessage]);
   };
 
   const handleRedeemCoupon = async (
@@ -727,6 +862,12 @@ export default function App() {
     }
   };
 
+  if (view === 'proposal' && proposalToken) {
+    return (
+      <ProposalSignView token={proposalToken} onExitToSite={handleLeaveOwnerPortal} />
+    );
+  }
+
   if (view === 'owner') {
     return (
       <div className="min-h-screen bg-[#070B14] text-white" data-testid="standalone-owner-portal">
@@ -741,7 +882,7 @@ export default function App() {
             setOwnerToken(null);
             setOwnerUsername(null);
           }}
-          onBackToSite={handleLeaveOwnerPortal}
+          onExitToSite={handleLeaveOwnerPortal}
         />
       </div>
     );
@@ -758,6 +899,8 @@ export default function App() {
           subscription={subscription}
           invoices={invoices}
           deliverables={deliverables}
+          directMessages={directMessages}
+          clientContracts={clientContracts}
           referralCode={clientReferralCode}
           referrals={referrals}
           coupons={coupons}
@@ -770,6 +913,15 @@ export default function App() {
               ownerId: user.uid,
             })
           }
+          onRefreshMessages={() =>
+            refreshDirectMessages({
+              referralCode: clientReferralCode,
+              email: user.email,
+              ownerId: user.uid,
+            })
+          }
+          onSendClientMessage={handleSendClientMessage}
+          onOpenProposal={handleOpenProposal}
           onUpdateProfileAndPhone={handleUpdateProfileAndPhone}
           onBackToSite={() => setView('marketing')}
           onSignOut={handleSignOut}
