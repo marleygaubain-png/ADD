@@ -1,5 +1,6 @@
 import type {
   BookingEngineConfig,
+  ClientDeliverable,
   InvoiceRecord,
   JobBooking,
   MaintenanceCoupon,
@@ -13,7 +14,8 @@ export const DEMO_USER: UserProfile = {
   email: 'alex@apexautocare.example',
   displayName: 'Alex Mercer',
   businessName: 'Apex Auto Care (Demo)',
-  referralCode: 'ADD-APEX-01',
+  phoneNumber: '(801) 555-4821',
+  referralCode: 'AM4821',
   role: 'client',
   isDemo: true,
 };
@@ -59,61 +61,6 @@ export function createSeedBookings(ownerId: string): JobBooking[] {
       createdAt: 'Dec 15, 2026',
       updatedAt: 'Dec 15, 2026',
     },
-    {
-      id: 'job_102',
-      ownerId,
-      customerName: 'Hannah Brooks',
-      customerPhone: '(801) 555-0192',
-      vehicleOrJob: '2022 Honda Civic 2.0L Sedan',
-      packageName: 'Standard Synthetic Service',
-      basePrice: 79,
-      specAddOn: 0,
-      miles: 4,
-      travelFee: 0,
-      totalAmount: 79,
-      timeSlot: '10:00 AM – 12:00 PM',
-      scheduledDate: '2026-12-16',
-      status: 'in_progress',
-      createdAt: 'Dec 15, 2026',
-      updatedAt: 'Dec 15, 2026',
-    },
-    {
-      id: 'job_103',
-      ownerId,
-      customerName: 'Marcus Alvarez',
-      customerPhone: '(385) 555-0174',
-      vehicleOrJob: '2019 Toyota Tacoma TRD Off-Road (Skid Plate)',
-      packageName: 'Full Maintenance Package',
-      basePrice: 115,
-      specAddOn: 20,
-      miles: 14,
-      travelFee: 27,
-      totalAmount: 162,
-      timeSlot: '2:00 PM – 4:00 PM',
-      scheduledDate: '2026-12-16',
-      status: 'quote_sent',
-      quoteAdjustmentNote: 'Added $20 aluminum skid-plate removal fee — awaiting 1-tap approval.',
-      createdAt: 'Dec 15, 2026',
-      updatedAt: 'Dec 15, 2026',
-    },
-    {
-      id: 'job_104',
-      ownerId,
-      customerName: 'Devon Carter',
-      customerPhone: '(801) 555-0163',
-      vehicleOrJob: '2021 Subaru Outback 2.5L',
-      packageName: 'Full Maintenance Package',
-      basePrice: 115,
-      specAddOn: 0,
-      miles: 7,
-      travelFee: 6,
-      totalAmount: 121,
-      timeSlot: '8:00 AM – 10:00 AM',
-      scheduledDate: '2026-12-14',
-      status: 'completed',
-      createdAt: 'Dec 13, 2026',
-      updatedAt: 'Dec 14, 2026',
-    },
   ];
 }
 
@@ -138,7 +85,11 @@ export function createSeedSubscription(
     gatewayMode: 'sandbox',
     sessionRef: 'add_sub_seed_growth01',
     nextBillingDate: 'Jan 15, 2027',
-    createdAt: 'Dec 15, 2026',
+    contractStartDate: 'Aug 15, 2026',
+    contractEndDate: 'Aug 15, 2027',
+    contractMonthsTotal: 12,
+    selectedAddons: ['logo_3d', 'business_cards', 'google_business_seo'],
+    createdAt: 'Aug 15, 2026',
     updatedAt: 'Dec 15, 2026',
   };
 }
@@ -146,16 +97,16 @@ export function createSeedSubscription(
 export function createSeedInvoices(ownerId: string): InvoiceRecord[] {
   return [
     {
-      id: 'inv_301',
+      id: 'inv_303',
       ownerId,
       planId: 'growth_plan',
       planName: 'Zero-Down Growth Plan',
-      amount: 150,
-      description: 'Founding 10 Client Rate — One-Time Booking Engine Setup',
+      amount: 149,
+      description: 'Month 4 of 12 Contract Billing (Maintenance Included → $50/mo After)',
       status: 'paid',
       cardLast4: '4242',
       gatewayMode: 'sandbox',
-      createdAt: 'Dec 15, 2026',
+      createdAt: 'Nov 15, 2026',
     },
     {
       id: 'inv_302',
@@ -163,18 +114,31 @@ export function createSeedInvoices(ownerId: string): InvoiceRecord[] {
       planId: 'growth_plan',
       planName: 'Zero-Down Growth Plan',
       amount: 149,
-      description: 'Monthly 12-Month Contract (Maintenance Included → $50/mo After)',
+      description: 'Month 5 of 12 Contract Billing (Maintenance Included → $50/mo After)',
       status: 'paid',
       cardLast4: '4242',
       gatewayMode: 'sandbox',
       createdAt: 'Dec 15, 2026',
+    },
+    {
+      id: 'inv_301',
+      ownerId,
+      planId: 'growth_plan',
+      planName: 'Zero-Down Growth Plan',
+      amount: 570,
+      description:
+        'LAUNCH10 Founding Setup ($150) + 3D Logo Kit ($195) + Business Cards ($75) + Local SEO ($150)',
+      status: 'paid',
+      cardLast4: '4242',
+      gatewayMode: 'sandbox',
+      createdAt: 'Aug 15, 2026',
     },
   ];
 }
 
 export function createSeedReferrals(
   referrerUid: string,
-  referralCode = 'ADD-APEX-01'
+  referralCode = 'AM4821'
 ): ReferralRecord[] {
   return [
     {
@@ -209,7 +173,7 @@ export function createSeedReferrals(
 
 export function createSeedCoupons(
   ownerId: string,
-  referralCode = 'ADD-APEX-01'
+  referralCode = 'AM4821'
 ): MaintenanceCoupon[] {
   return [
     {
@@ -221,6 +185,66 @@ export function createSeedCoupons(
       status: 'available',
       redemptionMode: 'none',
       createdAt: 'Dec 11, 2026',
+    },
+  ];
+}
+
+export function createSeedDeliverables(
+  ownerId: string,
+  referralCode = 'AM4821',
+  clientEmail = 'alex@apexautocare.example'
+): ClientDeliverable[] {
+  return [
+    {
+      id: 'deliv_seed_cards',
+      clientId: 'cli_apex_demo',
+      clientName: 'Apex Auto Care (Demo)',
+      clientEmail,
+      referralCode,
+      ownerId,
+      title: 'Print-Ready Business Card Design (Front & Back + QR)',
+      category: 'business_cards',
+      fileName: 'apex-business-card-qr.svg',
+      fileSizeBytes: 2480,
+      mimeType: 'image/svg+xml',
+      fileUrl: '/api/deliverables/file/seed_apex_business_card.svg',
+      notes: '3.5" x 2" double-sided print layout with live booking QR code and metallic dark border.',
+      uploadedBy: 'MarleyA',
+      createdAt: 'Dec 2, 2026',
+    },
+    {
+      id: 'deliv_seed_qr',
+      clientId: 'cli_apex_demo',
+      clientName: 'Apex Auto Care (Demo)',
+      clientEmail,
+      referralCode,
+      ownerId,
+      title: 'Direct Booking & 5-Star Review QR Code Pack',
+      category: 'qr_codes',
+      fileName: 'apex-direct-booking-qr.svg',
+      fileSizeBytes: 1860,
+      mimeType: 'image/svg+xml',
+      fileUrl: '/api/deliverables/file/seed_apex_booking_qr.svg',
+      notes: 'High-contrast vector QR badge ready for truck decals, invoices, and counter signs.',
+      uploadedBy: 'MarleyA',
+      createdAt: 'Dec 5, 2026',
+    },
+    {
+      id: 'deliv_seed_logo',
+      clientId: 'cli_apex_demo',
+      clientName: 'Apex Auto Care (Demo)',
+      clientEmail,
+      referralCode,
+      ownerId,
+      title: '3D Logo & Brand Identity Master Sheet',
+      category: 'logo_brand',
+      fileName: 'apex-3d-brand-kit.svg',
+      fileSizeBytes: 2940,
+      mimeType: 'image/svg+xml',
+      fileUrl: '/api/deliverables/file/seed_apex_brand_kit.svg',
+      notes: 'Primary emblem, hex color codes (#070B14 / #2563EB / #38BDF8), and social avatar lockup.',
+      uploadedBy: 'MarleyA',
+      createdAt: 'Dec 8, 2026',
     },
   ];
 }

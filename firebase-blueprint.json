@@ -9,6 +9,7 @@
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "displayName": { "type": "string", "maxLength": 120 },
         "businessName": { "type": "string", "maxLength": 120 },
+        "phoneNumber": { "type": "string", "maxLength": 40 },
         "referralCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
         "role": { "type": "string", "enum": ["client", "admin"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -142,6 +143,14 @@
         "gatewayMode": { "type": "string", "enum": ["stripe", "sandbox"] },
         "sessionRef": { "type": "string", "maxLength": 120 },
         "nextBillingDate": { "type": "string", "maxLength": 30 },
+        "contractStartDate": { "type": "string", "maxLength": 30 },
+        "contractEndDate": { "type": "string", "maxLength": 30 },
+        "contractMonthsTotal": { "type": "number" },
+        "selectedAddons": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 40 }
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -248,6 +257,52 @@
         "published",
         "createdAt"
       ]
+    },
+    "ClientDeliverable": {
+      "title": "ClientDeliverable",
+      "description": "Metadata for an owner-uploaded client product file (business card design, QR code, social bundle, 3D logo, etc.). Binary files are stored outside Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "referralCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "business_cards",
+            "qr_codes",
+            "social_media",
+            "logo_brand",
+            "flyers_print",
+            "seo_domain",
+            "other"
+          ]
+        },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileSizeBytes": { "type": "number" },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "fileUrl": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "uploadedBy": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "clientId",
+        "clientName",
+        "referralCode",
+        "title",
+        "category",
+        "fileName",
+        "fileSizeBytes",
+        "mimeType",
+        "fileUrl",
+        "uploadedBy",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -269,7 +324,7 @@
     },
     "/subscriptions/{userId}": {
       "schema": { "$ref": "#/entities/SubscriptionRecord" },
-      "description": "Subscription plan, maintenance status, and non-sensitive card summary per client account."
+      "description": "Subscription plan, contract dates, add-ons, maintenance status, and non-sensitive card summary per client account."
     },
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/InvoiceRecord" },
@@ -278,6 +333,10 @@
     "/coupons/{couponId}": {
       "schema": { "$ref": "#/entities/RewardCoupon" },
       "description": "Referral-earned 1-month free maintenance coupons issued by admin and redeemable once by the owning client."
+    },
+    "/deliverables/{deliverableId}": {
+      "schema": { "$ref": "#/entities/ClientDeliverable" },
+      "description": "Owner-uploaded client products & downloadable files strictly isolated to the owning client and verified admin."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/TestimonialReview" },

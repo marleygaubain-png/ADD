@@ -30,8 +30,16 @@ export type MarketingPage =
   | 'case-study'
   | 'testimonials'
   | 'contact';
-export type DashboardTab = 'overview' | 'bookings' | 'engine' | 'billing' | 'rewards';
-export type OwnerPortalTab = 'overview' | 'clients' | 'leads' | 'referrals' | 'revenue';
+export type DashboardTab = 'overview' | 'billing' | 'addons' | 'deliverables' | 'rewards';
+export type OwnerPortalTab = 'overview' | 'clients' | 'deliverables' | 'leads' | 'referrals' | 'revenue';
+export type DeliverableCategory =
+  | 'business_cards'
+  | 'qr_codes'
+  | 'social_media'
+  | 'logo_brand'
+  | 'flyers_print'
+  | 'seo_domain'
+  | 'other';
 export type ClientBuildStatus = 'onboarding' | 'building' | 'live' | 'paused';
 export type ReferralStage = 'quote_submitted' | 'signed_up' | 'build_accepted';
 export type MaintenanceCouponStatus = 'available' | 'redeemed';
@@ -56,9 +64,31 @@ export interface AgencyClient {
   selectedAddons?: AddonId[];
   status: ClientBuildStatus;
   contact: string;
+  email?: string;
+  phoneNumber?: string;
+  referralCode?: string;
+  ownerId?: string;
   notes: string;
   referredByCode?: string;
   buildAccepted?: boolean;
+  createdAt: string;
+}
+
+export interface ClientDeliverable {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientEmail?: string;
+  referralCode: string;
+  ownerId: string;
+  title: string;
+  category: DeliverableCategory;
+  fileName: string;
+  fileSizeBytes: number;
+  mimeType: string;
+  fileUrl: string;
+  notes?: string;
+  uploadedBy: string;
   createdAt: string;
 }
 
@@ -86,6 +116,7 @@ export interface UserProfile {
   email: string;
   displayName: string;
   businessName?: string;
+  phoneNumber?: string;
   referralCode?: string;
   role: 'client' | 'admin';
   photoURL?: string;
@@ -159,6 +190,10 @@ export interface SubscriptionRecord {
   gatewayMode: GatewayMode;
   sessionRef: string;
   nextBillingDate: string;
+  contractStartDate?: string;
+  contractEndDate?: string;
+  contractMonthsTotal?: number;
+  selectedAddons?: AddonId[];
   createdAt?: string;
   updatedAt?: string;
 }

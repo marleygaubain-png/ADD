@@ -5,6 +5,9 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  Download,
+  FileText,
+  FolderUp,
   Gift,
   Inbox,
   LayoutDashboard,
@@ -14,6 +17,7 @@ import {
   Plus,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -22,10 +26,19 @@ import {
   formatAddonSummary,
   formatCurrency,
 } from '../lib/pricing';
+import {
+  DELIVERABLE_CATEGORIES,
+  DELIVERABLE_CATEGORY_MAP,
+  MAX_DELIVERABLE_BYTES,
+  formatFileSize,
+  isPreviewableImageMime,
+} from '../lib/deliverables';
 import type {
   AddonId,
   AgencyClient,
   ClientBuildStatus,
+  ClientDeliverable,
+  DeliverableCategory,
   GatewayMode,
   GatewayTransaction,
   LeadStatus,
@@ -56,12 +69,14 @@ interface OwnerOverviewResponse {
     totalTransactions: number;
     pendingReferrals?: number;
     couponsIssued?: number;
+    totalDeliverables?: number;
   };
   clients: AgencyClient[];
   leads: PreviewLead[];
   transactions: GatewayTransaction[];
   referrals?: ReferralRecord[];
   coupons?: MaintenanceCoupon[];
+  deliverables?: ClientDeliverable[];
 }
 
 const CLIENT_STATUS_STYLES: Record<ClientBuildStatus, { label: string; color: string }> = {
@@ -115,6 +130,17 @@ export function OwnerPortal({
   const [cliContact, setCliContact] = useState('');
   const [cliNotes, setCliNotes] = useState('');
   const [cliError, setCliError] = useState<string | null>(null);
+
+  // Deliverable upload state
+  const [uploadClientId, setUploadClientId] = useState('cli_apex_demo');
+  const [uploadCategory, setUploadCategory] = useState<DeliverableCategory>('business_cards');
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadNotes, setUploadNotes] = useState('');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadFileInputKey, setUploadFileInputKey] = useState(0);
+  const [deliverablesClientFilter, setDeliverablesClientFilter] = useState<string>('all');
 
   const toggleCliAddon = (id: AddonId) => {
     setCliAddons((prev) =>
@@ -390,6 +416,84 @@ export function OwnerPortal({
     }
   };
 
+  const handleUploadDeliverable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadError(null);
+    if (!token) return;
+    if (!uploadClientId) {
+      setUploadError('Select which client account should receive this file.');
+      return;
+    }
+    if (uploadTitle.trim().length < 2) {
+      setUploadError('Enter a clear product title (at least 2 characters).');
+      return;
+    }
+    if (!uploadFile) {
+      setUploadError('Choose a file to upload (PNG, JPG, WEBP, SVG, PDF, or ZIP).');
+      return;
+    }
+    if (uploadFile.size > MAX_DELIVERABLE_BYTES) {
+      setUploadError('File exceeds the 5 MB upload limit.');
+      return;
+    }
+
+    setUploadBusy(true);
+    try {
+      const fileBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read the selected file.'));
+        reader.readAsDataURL(uploadFile);
+      });
+
+      const res = await fetch('/api/owner/deliverables', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          clientId: uploadClientId,
+          title: uploadTitle.trim(),
+          category: uploadCategory,
+          fileName: uploadFile.name,
+          notes: uploadNotes.trim(),
+          fileBase64,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setUploadError(data?.error || 'Could not upload file to client account.');
+        return;
+      }
+
+      setUploadTitle('');
+      setUploadNotes('');
+      setUploadFile(null);
+      setUploadFileInputKey((k) => k + 1);
+      await fetchOverview(token);
+      showNotice(
+        `Uploaded "${data.deliverable.title}" directly to ${data.deliverable.clientName}'s My Account → My Files & Products vault.`
+      );
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setUploadBusy(false);
+    }
+  };
+
+  const handleDeleteDeliverable = async (id: string, title: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/owner/deliverables/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      await fetchOverview(token);
+      showNotice(`Removed "${title}" from client deliverables.`);
+    }
+  };
+
   // UNAUTHENTICATED GATE: First-Run Setup OR Standard Owner Sign-In
   if (!token) {
     return (
@@ -600,6 +704,12 @@ export function OwnerPortal({
   const navItems: { id: OwnerPortalTab; label: string; icon: typeof LayoutDashboard; count?: number }[] = [
     { id: 'overview', label: 'Agency Overview', icon: LayoutDashboard },
     { id: 'clients', label: 'Client Builds', icon: Building2, count: overview?.summary.totalClients },
+    {
+      id: 'deliverables',
+      label: 'Client Files & Uploads',
+      icon: FolderUp,
+      count: overview?.summary.totalDeliverables ?? (overview?.deliverables || []).length,
+    },
     { id: 'leads', label: 'Preview Leads', icon: Inbox, count: overview?.summary.openLeads },
     {
       id: 'referrals',
@@ -984,6 +1094,17 @@ export function OwnerPortal({
                               </td>
                               <td className="py-3.5 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setUploadClientId(client.id);
+                                      setTab('deliverables');
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-semibold text-[#1D4ED8] inline-flex items-center gap-1"
+                                  >
+                                    <Upload className="w-3.5 h-3.5" />
+                                    <span>Upload Files</span>
+                                  </button>
                                   {client.domain === 'skiptheshop.site' && (
                                     <a
                                       href="https://skiptheshop.site"
@@ -1009,6 +1130,282 @@ export function OwnerPortal({
                           ))}
                         </tbody>
                       </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2B: CLIENT FILES & PRODUCT UPLOADS */}
+                {tab === 'deliverables' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6" data-testid="owner-deliverables-tab">
+                    {/* Upload Product Form */}
+                    <form
+                      onSubmit={handleUploadDeliverable}
+                      noValidate
+                      className="lg:col-span-5 card-featured-light rounded-2xl overflow-hidden self-start"
+                    >
+                      <div className="px-5 py-3.5 bg-[#070B14] text-white border-b border-[#1E293B]">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#38BDF8] flex items-center gap-1.5">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Deliver Product to Client Account</span>
+                        </p>
+                        <h2 className="font-display font-bold text-base text-white mt-0.5">
+                          Upload Client Design or Bundle
+                        </h2>
+                      </div>
+
+                      <div className="p-5 space-y-4">
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Upload finished business cards, QR codes, social media bundles, 3D logos,
+                          or print flyers. Files appear immediately inside ONLY that client&apos;s{' '}
+                          <strong>My Account → My Files &amp; Products</strong> vault.
+                        </p>
+
+                        {uploadError && (
+                          <div
+                            role="alert"
+                            className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium"
+                          >
+                            {uploadError}
+                          </div>
+                        )}
+
+                        <div>
+                          <label
+                            htmlFor="owner-upload-client"
+                            className="block text-xs font-bold text-slate-700 mb-1"
+                          >
+                            Select Client Account *
+                          </label>
+                          <select
+                            id="owner-upload-client"
+                            data-testid="owner-upload-client"
+                            value={uploadClientId}
+                            onChange={(e) => setUploadClientId(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                          >
+                            {overview.clients.map((client) => (
+                              <option key={client.id} value={client.id}>
+                                {client.businessName}
+                                {client.referralCode ? ` (${client.referralCode})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="owner-upload-category"
+                            className="block text-xs font-bold text-slate-700 mb-1"
+                          >
+                            Product Category *
+                          </label>
+                          <select
+                            id="owner-upload-category"
+                            data-testid="owner-upload-category"
+                            value={uploadCategory}
+                            onChange={(e) =>
+                              setUploadCategory(e.target.value as DeliverableCategory)
+                            }
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                          >
+                            {DELIVERABLE_CATEGORIES.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="owner-upload-title"
+                            className="block text-xs font-bold text-slate-700 mb-1"
+                          >
+                            Product Title *
+                          </label>
+                          <input
+                            id="owner-upload-title"
+                            data-testid="owner-upload-title"
+                            type="text"
+                            required
+                            value={uploadTitle}
+                            onChange={(e) => setUploadTitle(e.target.value)}
+                            placeholder="e.g., Spring Instagram Launch Bundle or Print Business Cards"
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="owner-upload-file"
+                            className="block text-xs font-bold text-slate-700 mb-1"
+                          >
+                            Choose File (PNG, JPG, WEBP, SVG, PDF, or ZIP · Max 5 MB) *
+                          </label>
+                          <input
+                            key={uploadFileInputKey}
+                            id="owner-upload-file"
+                            data-testid="owner-upload-file"
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.webp,.svg,.pdf,.zip"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0] || null;
+                              setUploadFile(picked);
+                              setUploadError(null);
+                            }}
+                            className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#070B14] file:text-white hover:file:bg-[#2563EB] cursor-pointer"
+                          />
+                          {uploadFile && (
+                            <p className="text-[11px] font-mono text-emerald-700 mt-1.5">
+                              Selected: {uploadFile.name} ({formatFileSize(uploadFile.size)})
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="owner-upload-notes"
+                            className="block text-xs font-bold text-slate-700 mb-1"
+                          >
+                            Delivery Notes (Optional)
+                          </label>
+                          <textarea
+                            id="owner-upload-notes"
+                            data-testid="owner-upload-notes"
+                            rows={2}
+                            value={uploadNotes}
+                            onChange={(e) => setUploadNotes(e.target.value)}
+                            placeholder="Print specs, sizing, or instructions for your client..."
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={uploadBusy}
+                          data-testid="owner-upload-submit"
+                          className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+                        >
+                          <Upload className="w-4 h-4" />
+                          <span>
+                            {uploadBusy ? 'Uploading to Client Vault...' : 'Upload to Client Account'}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Uploaded Deliverables Directory */}
+                    <div className="lg:col-span-7 card-light rounded-2xl overflow-hidden">
+                      <div className="px-5 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <h2 className="font-display font-bold text-base text-[#070B14]">
+                            Uploaded Client Products ({(overview.deliverables || []).length})
+                          </h2>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Each file is strictly isolated to its assigned client account.
+                          </p>
+                        </div>
+                        <select
+                          aria-label="Filter uploaded files by client"
+                          value={deliverablesClientFilter}
+                          onChange={(e) => setDeliverablesClientFilter(e.target.value)}
+                          className="px-3 py-1.5 rounded-lg bg-[#F4F7FB] border border-slate-300 text-xs font-semibold text-[#070B14]"
+                        >
+                          <option value="all">All Clients</option>
+                          {overview.clients.map((client) => (
+                            <option key={client.id} value={client.id}>
+                              {client.businessName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {(() => {
+                        const list = (overview.deliverables || []).filter((item) =>
+                          deliverablesClientFilter === 'all'
+                            ? true
+                            : item.clientId === deliverablesClientFilter
+                        );
+                        if (list.length === 0) {
+                          return (
+                            <div className="p-10 text-center text-sm text-slate-500">
+                              No deliverables uploaded for this selection yet.
+                            </div>
+                          );
+                        }
+                        return (
+                          <div
+                            data-testid="owner-deliverables-list"
+                            className="divide-y divide-[#DCE4F0]"
+                          >
+                            {list.map((item) => (
+                              <div
+                                key={item.id}
+                                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#F4F7FB]"
+                              >
+                                <div className="flex items-start gap-3.5 min-w-0">
+                                  {isPreviewableImageMime(item.mimeType, item.fileName) ? (
+                                    <div className="w-16 h-12 rounded-lg border border-[#DCE4F0] bg-[#070B14] overflow-hidden shrink-0">
+                                      <img
+                                        src={item.fileUrl}
+                                        alt={item.title}
+                                        className="w-full h-full object-contain p-1"
+                                      />
+                                    </div>
+                                  ) : (
+                                    <div className="w-16 h-12 rounded-lg border border-[#DCE4F0] bg-slate-100 flex items-center justify-center shrink-0">
+                                      <FileText className="w-5 h-5 text-slate-500" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <p className="text-sm font-bold text-[#070B14] truncate">
+                                        {item.title}
+                                      </p>
+                                      <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D4ED8]">
+                                        {DELIVERABLE_CATEGORY_MAP[item.category]?.shortLabel ||
+                                          'Product'}
+                                      </span>
+                                    </div>
+                                    <p className="text-xs text-slate-600">
+                                      Client: <strong>{item.clientName}</strong> · Code{' '}
+                                      <span className="font-mono font-bold text-[#070B14]">
+                                        {item.referralCode}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] font-mono text-slate-500 truncate">
+                                      {item.fileName} · {formatFileSize(item.fileSizeBytes)} ·{' '}
+                                      {item.createdAt}
+                                    </p>
+                                    {item.notes && (
+                                      <p className="text-xs text-slate-600">{item.notes}</p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                  <a
+                                    href={`${item.fileUrl}?download=1&name=${encodeURIComponent(item.fileName)}`}
+                                    download={item.fileName}
+                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-[#DCE4F0] text-xs font-bold text-[#070B14] inline-flex items-center gap-1"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Download</span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete ${item.title}`}
+                                    onClick={() => handleDeleteDeliverable(item.id, item.title)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}

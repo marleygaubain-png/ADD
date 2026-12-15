@@ -3,23 +3,18 @@ import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from './lib/firebase';
 import {
   activateSubscriptionAndInvoice,
-  createJobBooking,
-  deleteJobBooking,
   ensureUserProfile,
   redeemFirestoreCoupon,
-  saveEngineConfig,
-  seedStarterWorkspaceForUser,
-  sendQuoteAdjustment,
   subscribeWorkspaceData,
-  updateBookingStatus,
   updateMaintenanceSubscription,
   updateSubscriptionStatus,
+  updateUserPhoneAndReferralCode,
 } from './lib/firestoreService';
 import {
   DEMO_USER,
   createDefaultEngineConfig,
-  createSeedBookings,
   createSeedCoupons,
+  createSeedDeliverables,
   createSeedInvoices,
   createSeedReferrals,
   createSeedSubscription,
@@ -41,6 +36,7 @@ import {
   formatAddonSummary,
   normalizeAddonIds,
 } from './lib/pricing';
+import { addMonthsToDate, formatShortDate } from './lib/contract';
 import {
   determineRedemptionMode,
   generateClientReferralCode,
@@ -55,10 +51,9 @@ import type {
   AddonId,
   AppView,
   BookingEngineConfig,
-  BookingStatus,
+  ClientDeliverable,
   DashboardTab,
   InvoiceRecord,
-  JobBooking,
   MaintenanceCoupon,
   MaintenanceStatus,
   MarketingPage,
@@ -102,12 +97,9 @@ export default function App() {
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [ownerUsername, setOwnerUsername] = useState<string | null>(null);
 
-  // Customer-only Workspace Data State (strictly isolated to the logged-in customer's own business)
+  // Customer-only Account State (strictly isolated to THIS customer's ADD contract, billing, add-ons, deliverables, and rewards)
   const [engine, setEngine] = useState<BookingEngineConfig>(() =>
     createDefaultEngineConfig(DEMO_USER.uid)
-  );
-  const [bookings, setBookings] = useState<JobBooking[]>(() =>
-    createSeedBookings(DEMO_USER.uid)
   );
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(() =>
     createSeedSubscription(DEMO_USER.uid, DEMO_USER.email)
@@ -116,20 +108,28 @@ export default function App() {
     createSeedInvoices(DEMO_USER.uid)
   );
   const [referrals, setReferrals] = useState<ReferralRecord[]>(() =>
-    createSeedReferrals(DEMO_USER.referralCode || 'ADD-APEX-01')
+    createSeedReferrals(DEMO_USER.uid, DEMO_USER.referralCode || 'AM4821')
   );
   const [apiCoupons, setApiCoupons] = useState<MaintenanceCoupon[]>(() =>
-    createSeedCoupons(DEMO_USER.uid, DEMO_USER.referralCode || 'ADD-APEX-01')
+    createSeedCoupons(DEMO_USER.uid, DEMO_USER.referralCode || 'AM4821')
   );
   const [firestoreCoupons, setFirestoreCoupons] = useState<MaintenanceCoupon[]>([]);
+  const [apiDeliverables, setApiDeliverables] = useState<ClientDeliverable[]>(() =>
+    createSeedDeliverables(DEMO_USER.uid, DEMO_USER.referralCode || 'AM4821', DEMO_USER.email)
+  );
+  const [firestoreDeliverables, setFirestoreDeliverables] = useState<ClientDeliverable[]>([]);
 
   const clientReferralCode = useMemo(() => {
-    if (!user) return DEMO_USER.referralCode || 'ADD-APEX-01';
+    if (!user) return DEMO_USER.referralCode || 'AM4821';
     return (
       user.referralCode ||
-      generateClientReferralCode(engine.businessName || user.displayName, user.uid)
+      generateClientReferralCode(
+        user.displayName || user.businessName || 'Client',
+        user.phoneNumber || '',
+        user.uid
+      )
     );
-  }, [user, engine.businessName]);
+  }, [user]);
 
   const coupons = useMemo(() => {
     const merged = new Map<string, MaintenanceCoupon>();
@@ -137,6 +137,13 @@ export default function App() {
     for (const coupon of firestoreCoupons) merged.set(coupon.id, coupon);
     return Array.from(merged.values());
   }, [apiCoupons, firestoreCoupons]);
+
+  const deliverables = useMemo(() => {
+    const merged = new Map<string, ClientDeliverable>();
+    for (const item of apiDeliverables) merged.set(item.id, item);
+    for (const item of firestoreDeliverables) merged.set(item.id, item);
+    return Array.from(merged.values());
+  }, [apiDeliverables, firestoreDeliverables]);
 
   const refreshRewards = useCallback(async (codeToLoad: string) => {
     if (!codeToLoad) return;
@@ -155,7 +162,28 @@ export default function App() {
     }
   }, []);
 
-  // Sync standalone /#owner URL hash AND multi-page marketing hashes (#home, #pricing, #simulator, #features, #case-study)
+  const refreshDeliverables = useCallback(
+    async (account: { referralCode: string; email?: string; ownerId?: string }) => {
+      const params = new URLSearchParams();
+      if (account.referralCode) params.set('referralCode', account.referralCode);
+      if (account.email) params.set('email', account.email);
+      if (account.ownerId) params.set('ownerId', account.ownerId);
+      if (!params.toString()) return;
+      try {
+        const res = await fetch(`/api/deliverables/by-account?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.deliverables)) {
+          setApiDeliverables(data.deliverables);
+        }
+      } catch {
+        // Keep current deliverables if server temporarily unreachable
+      }
+    },
+    []
+  );
+
+  // Sync standalone /#owner URL hash AND multi-page marketing hashes
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (isOwnerPortalUrl(window.location.hash, window.location.search)) {
@@ -242,7 +270,7 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Subscribe strictly to THIS customer's own Firestore workspace data (zero agency leads or other clients)
+  // Subscribe strictly to THIS customer's own Firestore account data
   useEffect(() => {
     if (!authReady || !user || user.isDemo) return;
 
@@ -256,20 +284,26 @@ export default function App() {
           setEngine(createDefaultEngineConfig(uid, user.businessName || 'My Business'));
         }
       },
-      onBookings: setBookings,
+      onBookings: () => {},
       onSubscription: setSubscription,
       onInvoices: setInvoices,
       onCoupons: setFirestoreCoupons,
+      onDeliverables: setFirestoreDeliverables,
     });
 
     return unsubscribe;
   }, [authReady, user?.uid, user?.isDemo]);
 
-  // Sync client-scoped referral progress and newly accepted build coupons from backend
+  // Sync client-scoped referral progress AND owner-uploaded deliverables whenever viewing My Account
   useEffect(() => {
     if (!user || view !== 'dashboard') return;
     void refreshRewards(clientReferralCode);
-  }, [user?.uid, view, dashboardTab, clientReferralCode, refreshRewards]);
+    void refreshDeliverables({
+      referralCode: clientReferralCode,
+      email: user.email,
+      ownerId: user.uid,
+    });
+  }, [user?.uid, user?.email, view, dashboardTab, clientReferralCode, refreshRewards, refreshDeliverables]);
 
   // Verify returning Stripe Checkout session if present in query params
   useEffect(() => {
@@ -281,6 +315,8 @@ export default function App() {
         .then((r) => r.json())
         .then(async (data) => {
           if (data?.verified) {
+            const nowDate = new Date();
+            const contractMonthsTotal = data.planId === 'growth_plan' ? 12 : 0;
             await handleCheckoutSuccess({
               planId: data.planId,
               planName: data.planName,
@@ -288,7 +324,9 @@ export default function App() {
               dueToday: data.dueToday,
               monthlyAmount: data.monthlyAmount,
               includeMaintenance: data.includeMaintenance !== false,
-              maintenanceStatus: data.maintenanceStatus || (data.planId === 'outright_build' ? 'active' : 'included'),
+              maintenanceStatus:
+                data.maintenanceStatus ||
+                (data.planId === 'outright_build' ? 'active' : 'included'),
               maintenanceMonthlyAmount:
                 typeof data.maintenanceMonthlyAmount === 'number'
                   ? data.maintenanceMonthlyAmount
@@ -305,14 +343,23 @@ export default function App() {
                 data.maintenanceFirstMonthFree ?? data.planId === 'outright_build'
               ),
               priorityTurnaround: Boolean(data.priorityTurnaround),
-              selectedAddons: normalizeAddonIds(data.selectedAddons, Boolean(data.priorityTurnaround)),
+              selectedAddons: normalizeAddonIds(
+                data.selectedAddons,
+                Boolean(data.priorityTurnaround)
+              ),
               billingEmail: data.billingEmail || user.email,
-              businessName: engine.businessName,
+              businessName: user.businessName || engine.businessName,
               cardBrand: data.cardBrand || 'Stripe',
               cardLast4: data.cardLast4 || '4242',
               gatewayMode: 'stripe',
               sessionRef: data.sessionRef,
               nextBillingDate: data.nextBillingDate,
+              contractStartDate: formatShortDate(nowDate),
+              contractEndDate:
+                contractMonthsTotal > 0
+                  ? formatShortDate(addMonthsToDate(nowDate, contractMonthsTotal))
+                  : undefined,
+              contractMonthsTotal,
             });
             window.history.replaceState({}, '', '/');
           }
@@ -331,11 +378,16 @@ export default function App() {
   const handleEnterDemoMode = () => {
     setUser(DEMO_USER);
     setEngine(createDefaultEngineConfig(DEMO_USER.uid));
-    setBookings(createSeedBookings(DEMO_USER.uid));
     setSubscription(createSeedSubscription(DEMO_USER.uid, DEMO_USER.email));
     setInvoices(createSeedInvoices(DEMO_USER.uid));
     setFirestoreCoupons([]);
-    void refreshRewards(DEMO_USER.referralCode || 'ADD-APEX-01');
+    setFirestoreDeliverables([]);
+    void refreshRewards(DEMO_USER.referralCode || 'AM4821');
+    void refreshDeliverables({
+      referralCode: DEMO_USER.referralCode || 'AM4821',
+      email: DEMO_USER.email,
+      ownerId: DEMO_USER.uid,
+    });
     setView('dashboard');
   };
 
@@ -345,6 +397,7 @@ export default function App() {
     }
     setUser(null);
     setFirestoreCoupons([]);
+    setFirestoreDeliverables([]);
     setView('marketing');
   };
 
@@ -359,12 +412,77 @@ export default function App() {
     setGatewayOpen(true);
   };
 
-  const handleCheckoutSuccess = async (payload: CheckoutCompletionPayload) => {
-    const todayStr = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
+  const handleUpdateProfileAndPhone = async (params: {
+    displayName: string;
+    phoneNumber: string;
+    businessName?: string;
+  }): Promise<string> => {
+    if (!user) return DEMO_USER.referralCode || 'AM4821';
+    if (!user.isDemo) {
+      const updated = await updateUserPhoneAndReferralCode(
+        user.uid,
+        params.displayName,
+        params.phoneNumber,
+        params.businessName
+      );
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              displayName: updated.displayName,
+              phoneNumber: updated.phoneNumber,
+              referralCode: updated.referralCode,
+            }
+          : prev
+      );
+      void refreshRewards(updated.referralCode);
+      void refreshDeliverables({
+        referralCode: updated.referralCode,
+        email: user.email,
+        ownerId: user.uid,
+      });
+      return updated.referralCode;
+    }
+
+    const nextCode = generateClientReferralCode(params.displayName, params.phoneNumber, user.uid);
+    setUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            displayName: params.displayName,
+            phoneNumber: params.phoneNumber,
+            referralCode: nextCode,
+          }
+        : prev
+    );
+    void refreshRewards(nextCode);
+    void refreshDeliverables({
+      referralCode: nextCode,
+      email: user.email,
+      ownerId: user.uid,
     });
+    return nextCode;
+  };
+
+  const handleCheckoutSuccess = async (payload: CheckoutCompletionPayload) => {
+    const nowDate = new Date();
+    const todayStr = formatShortDate(nowDate);
+    const contractMonthsTotal =
+      typeof payload.contractMonthsTotal === 'number'
+        ? payload.contractMonthsTotal
+        : payload.planId === 'growth_plan'
+        ? 12
+        : 0;
+    const contractStartDate = payload.contractStartDate || todayStr;
+    const contractEndDate =
+      payload.contractEndDate ||
+      (contractMonthsTotal > 0
+        ? formatShortDate(addMonthsToDate(nowDate, contractMonthsTotal))
+        : undefined);
+    const mergedAddons = normalizeAddonIds([
+      ...(subscription?.selectedAddons || []),
+      ...(payload.selectedAddons || []),
+    ]);
 
     const baseDescription =
       payload.planId === 'outright_build'
@@ -376,6 +494,27 @@ export default function App() {
     ).slice(0, 160);
 
     if (user && !user.isDemo) {
+      if (payload.phoneNumber && payload.phoneNumber.trim()) {
+        await updateUserPhoneAndReferralCode(
+          user.uid,
+          user.displayName,
+          payload.phoneNumber.trim(),
+          payload.businessName
+        )
+          .then((updated) => {
+            setUser((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    businessName: payload.businessName,
+                    phoneNumber: updated.phoneNumber,
+                    referralCode: updated.referralCode,
+                  }
+                : prev
+            );
+          })
+          .catch(() => {});
+      }
       await activateSubscriptionAndInvoice({
         uid: user.uid,
         planId: payload.planId,
@@ -392,17 +531,35 @@ export default function App() {
         gatewayMode: payload.gatewayMode,
         sessionRef: payload.sessionRef,
         nextBillingDate: payload.nextBillingDate,
+        contractStartDate,
+        contractEndDate,
+        contractMonthsTotal,
+        selectedAddons: mergedAddons,
         hasExistingSub: Boolean(subscription),
         invoiceDescription,
         invoiceAmount: payload.dueToday,
       });
     } else {
-      const activeUser: UserProfile = user || {
-        ...DEMO_USER,
-        email: payload.billingEmail,
-        businessName: payload.businessName,
-        displayName: payload.businessName,
-      };
+      const resolvedPhone = payload.phoneNumber?.trim() || user?.phoneNumber || DEMO_USER.phoneNumber;
+      const resolvedName = user?.displayName || payload.businessName;
+      const resolvedCode = resolvedPhone
+        ? generateClientReferralCode(resolvedName, resolvedPhone, user?.uid || DEMO_USER.uid)
+        : user?.referralCode || DEMO_USER.referralCode;
+      const activeUser: UserProfile = user
+        ? {
+            ...user,
+            businessName: payload.businessName,
+            phoneNumber: resolvedPhone,
+            referralCode: resolvedCode,
+          }
+        : {
+            ...DEMO_USER,
+            email: payload.billingEmail,
+            businessName: payload.businessName,
+            displayName: payload.businessName,
+            phoneNumber: resolvedPhone,
+            referralCode: resolvedCode,
+          };
       setUser(activeUser);
       setEngine((prev) => ({ ...prev, businessName: payload.businessName }));
       setSubscription({
@@ -422,6 +579,10 @@ export default function App() {
         gatewayMode: payload.gatewayMode,
         sessionRef: payload.sessionRef,
         nextBillingDate: payload.nextBillingDate,
+        contractStartDate,
+        contractEndDate,
+        contractMonthsTotal,
+        selectedAddons: mergedAddons,
         createdAt: todayStr,
         updatedAt: todayStr,
       });
@@ -447,7 +608,6 @@ export default function App() {
   };
 
   // Public preview inquiries go strictly to the agency server (/api/leads/public -> /#owner Owner Portal)
-  // They NEVER enter any customer's Client Account workspace.
   const handleSubmitLead = async (lead: {
     businessName: string;
     trade: string;
@@ -522,91 +682,6 @@ export default function App() {
     return redeemedCoupon;
   };
 
-  const handleCreateBooking = async (
-    booking: Omit<JobBooking, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
-  ) => {
-    if (user && !user.isDemo) {
-      await createJobBooking(user.uid, booking);
-    } else {
-      const todayStr = new Date().toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-      setBookings((prev) => [
-        {
-          id: `job_${Date.now().toString(36)}`,
-          ownerId: user?.uid || DEMO_USER.uid,
-          ...booking,
-          createdAt: todayStr,
-          updatedAt: todayStr,
-        },
-        ...prev,
-      ]);
-    }
-  };
-
-  const handleUpdateBookingStatus = async (bookingId: string, status: BookingStatus) => {
-    if (user && !user.isDemo) {
-      await updateBookingStatus(bookingId, status);
-    } else {
-      setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, status } : b))
-      );
-    }
-  };
-
-  const handleAdjustQuote = async (
-    bookingId: string,
-    specAddOn: number,
-    totalAmount: number,
-    note: string
-  ) => {
-    if (user && !user.isDemo) {
-      await sendQuoteAdjustment(bookingId, specAddOn, totalAmount, note);
-    } else {
-      setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                specAddOn,
-                totalAmount,
-                status: 'quote_sent',
-                quoteAdjustmentNote: note,
-              }
-            : b
-        )
-      );
-    }
-  };
-
-  const handleDeleteBooking = async (bookingId: string) => {
-    if (user && !user.isDemo) {
-      await deleteJobBooking(bookingId);
-    } else {
-      setBookings((prev) => prev.filter((b) => b.id !== bookingId));
-    }
-  };
-
-  const handleSaveEngine = async (
-    config: Omit<BookingEngineConfig, 'ownerId' | 'updatedAt'>
-  ) => {
-    if (user && !user.isDemo) {
-      await saveEngineConfig(user.uid, config);
-    } else {
-      setEngine((prev) => ({
-        ...prev,
-        ...config,
-        updatedAt: new Date().toLocaleDateString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric',
-        }),
-      }));
-    }
-  };
-
   const handleToggleSubscriptionStatus = async (status: 'active' | 'canceled') => {
     if (user && !user.isDemo) {
       await updateSubscriptionStatus(user.uid, status);
@@ -679,26 +754,26 @@ export default function App() {
           user={user}
           activeTab={dashboardTab}
           onChangeTab={setDashboardTab}
-          engine={engine}
-          bookings={bookings}
+          businessName={user.businessName || engine.businessName || 'My Business'}
           subscription={subscription}
           invoices={invoices}
+          deliverables={deliverables}
           referralCode={clientReferralCode}
           referrals={referrals}
           coupons={coupons}
           onRedeemCoupon={handleRedeemCoupon}
           onRefreshRewards={() => refreshRewards(clientReferralCode)}
+          onRefreshDeliverables={() =>
+            refreshDeliverables({
+              referralCode: clientReferralCode,
+              email: user.email,
+              ownerId: user.uid,
+            })
+          }
+          onUpdateProfileAndPhone={handleUpdateProfileAndPhone}
           onBackToSite={() => setView('marketing')}
           onSignOut={handleSignOut}
           onConnectGoogle={handleGoogleSignIn}
-          onSeedSampleData={
-            !user.isDemo ? () => seedStarterWorkspaceForUser(user.uid) : undefined
-          }
-          onCreateBooking={handleCreateBooking}
-          onUpdateBookingStatus={handleUpdateBookingStatus}
-          onAdjustQuote={handleAdjustQuote}
-          onDeleteBooking={handleDeleteBooking}
-          onSaveEngine={handleSaveEngine}
           onOpenGateway={handleSelectSubscriptionPlan}
           onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
           onToggleMaintenance={handleToggleMaintenance}
@@ -721,24 +796,7 @@ export default function App() {
               customEngine={user ? engine : null}
               onSelectSubscriptionPlan={handleSelectSubscriptionPlan}
               onSubmitLead={handleSubmitLead}
-              onSimulateBookingToWorkspace={(payload) => {
-                if (user) {
-                  handleCreateBooking({
-                    customerName: 'Simulator Test Customer',
-                    customerPhone: '(801) 555-0100',
-                    vehicleOrJob: payload.vehicleOrJob,
-                    packageName: payload.packageName,
-                    basePrice: payload.basePrice,
-                    specAddOn: payload.specAddOn,
-                    miles: payload.miles,
-                    travelFee: payload.travelFee,
-                    totalAmount: payload.totalAmount,
-                    timeSlot: payload.timeSlot,
-                    scheduledDate: '2026-12-16',
-                    status: 'confirmed',
-                  });
-                }
-              }}
+              onSimulateBookingToWorkspace={() => {}}
               onOpenDashboard={() => setView('dashboard')}
               onOpenAuth={() => setAuthModalOpen(true)}
             />
@@ -760,7 +818,7 @@ export default function App() {
         initialAddonIds={gatewayInitialAddons}
         initialIncludeMaintenance={gatewayInitialMaintenance}
         user={user}
-        defaultBusinessName={engine.businessName}
+        defaultBusinessName={user?.businessName || engine.businessName}
         onClose={() => setGatewayOpen(false)}
         onCheckoutSuccess={handleCheckoutSuccess}
       />

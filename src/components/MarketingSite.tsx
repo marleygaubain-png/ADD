@@ -211,7 +211,7 @@ export function MarketingSite({
       ? normalizeReferralCode(referralCodeInput)
       : '';
     if (normalizedRef && !isValidReferralCodeFormat(normalizedRef)) {
-      setFormError('Referral code should be 4–24 letters, numbers, or dashes (e.g., ADD-APEX-01).');
+      setFormError('Referral code should be 4–24 letters or numbers (e.g., MA1900).');
       return;
     }
 
@@ -1309,7 +1309,7 @@ export function MarketingSite({
                                 type="text"
                                 value={referralCodeInput}
                                 onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
-                                placeholder="e.g., ADD-APEX-01"
+                                placeholder="e.g., MA1900 (Initials + last 4 of phone)"
                                 maxLength={24}
                                 className="w-full px-3.5 py-2 rounded-lg bg-white border border-blue-200 text-[#070B14] placeholder-slate-400 text-xs font-mono uppercase focus:outline-none focus:border-[#2563EB]"
                               />

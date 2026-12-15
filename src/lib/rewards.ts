@@ -21,22 +21,44 @@ export function isValidReferralCodeFormat(raw: string): boolean {
 }
 
 /**
- * Generates a deterministic, human-shareable referral code for a client account
- * based on their business name (or display name) and UID.
+ * Generates a client's personal referral code using their First & Last initials
+ * followed by the last 4 digits of the phone number they used to sign up.
+ * Example: "Marley Aubain" + "(801) 555-1900" => "MA1900".
  */
 export function generateClientReferralCode(
-  businessOrDisplayName: string,
-  uid: string
+  fullName: string,
+  phoneOrFallback: string,
+  fallbackSeed = ''
 ): string {
-  const cleanedName = businessOrDisplayName
+  const cleanedWords = fullName
     .replace(/\(demo\)/gi, '')
-    .replace(/[^a-zA-Z0-9]+/g, '')
-    .toUpperCase()
-    .slice(0, 6);
-  const prefix = cleanedName.length >= 2 ? cleanedName : 'CLIENT';
-  const cleanedUid = uid.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  const suffix = cleanedUid.slice(-4).padStart(2, '0');
-  return `ADD-${prefix}-${suffix}`.slice(0, 24);
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z]/g, '').toUpperCase())
+    .filter(Boolean);
+
+  let initials = 'AD';
+  if (cleanedWords.length >= 2) {
+    initials = `${cleanedWords[0][0]}${cleanedWords[cleanedWords.length - 1][0]}`;
+  } else if (cleanedWords.length === 1) {
+    initials = cleanedWords[0].slice(0, 2).padEnd(2, 'X');
+  }
+
+  const phoneDigits = (phoneOrFallback || '').replace(/\D/g, '');
+  let last4: string;
+  if (phoneDigits.length >= 4) {
+    last4 = phoneDigits.slice(-4);
+  } else {
+    // Deterministic 4-digit numeric fallback if signup phone hasn't been entered yet
+    const seedStr = `${fullName}:${phoneOrFallback}:${fallbackSeed}`;
+    let hash = 0;
+    for (let i = 0; i < seedStr.length; i += 1) {
+      hash = (hash * 31 + seedStr.charCodeAt(i)) % 10000;
+    }
+    last4 = String(Math.abs(hash)).padStart(4, '0');
+  }
+
+  return `${initials}${last4}`;
 }
 
 /**

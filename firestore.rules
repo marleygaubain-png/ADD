@@ -43,11 +43,12 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'businessName', 'referralCode', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'businessName', 'phoneNumber', 'referralCode', 'role', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 40))
         && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24 && data.referralCode.matches('^[A-Z0-9\\-]+$')))
         && data.role in ['client', 'admin']
         && data.createdAt is timestamp
@@ -142,7 +143,8 @@ service cloud.firestore {
           'maintenanceStatus', 'maintenanceMonthlyAmount', 'maintenancePostContractRate',
           'maintenanceFirstMonthFree',
           'billingEmail', 'cardBrand', 'cardLast4', 'gatewayMode', 'sessionRef',
-          'nextBillingDate', 'createdAt', 'updatedAt'
+          'nextBillingDate', 'contractStartDate', 'contractEndDate', 'contractMonthsTotal',
+          'selectedAddons', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.planId in ['outright_build', 'growth_plan']
@@ -160,6 +162,10 @@ service cloud.firestore {
         && data.gatewayMode in ['stripe', 'sandbox']
         && data.sessionRef is string && data.sessionRef.size() >= 1 && data.sessionRef.size() <= 120
         && data.nextBillingDate is string && data.nextBillingDate.size() >= 4 && data.nextBillingDate.size() <= 30
+        && (!('contractStartDate' in data) || (data.contractStartDate is string && data.contractStartDate.size() <= 30))
+        && (!('contractEndDate' in data) || (data.contractEndDate is string && data.contractEndDate.size() <= 30))
+        && (!('contractMonthsTotal' in data) || (data.contractMonthsTotal is number && data.contractMonthsTotal >= 0 && data.contractMonthsTotal <= 60))
+        && (!('selectedAddons' in data) || (data.selectedAddons is list && data.selectedAddons.size() <= 12))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -205,6 +211,33 @@ service cloud.firestore {
         && (!('redeemedAt' in data) || (data.redeemedAt is string && data.redeemedAt.size() <= 30))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidClientDeliverable(data) {
+      return data.keys().hasAll([
+        'ownerId', 'clientId', 'clientName', 'referralCode', 'title',
+        'category', 'fileName', 'fileSizeBytes', 'mimeType', 'fileUrl',
+        'uploadedBy', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'clientId', 'clientName', 'clientEmail', 'referralCode', 'title',
+          'category', 'fileName', 'fileSizeBytes', 'mimeType', 'fileUrl',
+          'notes', 'uploadedBy', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.clientId is string && data.clientId.size() >= 1 && data.clientId.size() <= 128 && data.clientId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && (!('clientEmail' in data) || (data.clientEmail is string && data.clientEmail.size() <= 160))
+        && data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24 && data.referralCode.matches('^[A-Z0-9\\-]+$')
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.category in ['business_cards', 'qr_codes', 'social_media', 'logo_brand', 'flyers_print', 'seo_domain', 'other']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 6000000
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
+        && data.fileUrl is string && data.fileUrl.size() >= 1 && data.fileUrl.size() <= 300
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 80
+        && data.createdAt is timestamp;
     }
 
     function isValidTestimonialReview(data) {
@@ -259,7 +292,7 @@ service cloud.firestore {
           (
             isOwner(userId)
             && incoming().role == existing().role
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'referralCode', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'businessName', 'phoneNumber', 'referralCode', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(userId);
@@ -346,7 +379,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(leadId);
     }
 
-    // 6. Subscriptions (Client-Owned Plan & Optional Website Maintenance)
+    // 6. Subscriptions (Client-Owned Plan, Contract Term, Add-Ons & Optional Website Maintenance)
     match /subscriptions/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -374,13 +407,14 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'maintenanceStatus', 'maintenanceMonthlyAmount', 'monthlyAmount', 'updatedAt'
               ]) ||
-              // Action: Switch / Upgrade Plan via Gateway
+              // Action: Switch / Upgrade Plan or Add-Ons via Gateway
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'planId', 'planName', 'status', 'setupFee', 'monthlyAmount',
                 'maintenanceStatus', 'maintenanceMonthlyAmount', 'maintenancePostContractRate',
                 'maintenanceFirstMonthFree',
                 'billingEmail', 'cardBrand', 'cardLast4', 'gatewayMode',
-                'sessionRef', 'nextBillingDate', 'updatedAt'
+                'sessionRef', 'nextBillingDate', 'contractStartDate', 'contractEndDate',
+                'contractMonthsTotal', 'selectedAddons', 'updatedAt'
               ])
             )
           )
@@ -440,7 +474,23 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(couponId);
     }
 
-    // 9. Public Published Client Testimonials (Google Reviews & Website Reviews — Zero PII)
+    // 9. Owner-Uploaded Client Products & Deliverables (Admin-Writable, Strictly Single-Tenant Read)
+    match /deliverables/{deliverableId} {
+      allow get: if isSignedIn() && isValidId(deliverableId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isAdmin()
+        && isValidId(deliverableId)
+        && isValidClientDeliverable(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(deliverableId)
+        && isValidClientDeliverable(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(deliverableId);
+    }
+
+    // 10. Public Published Client Testimonials (Google Reviews & Website Reviews — Zero PII)
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && (existing().published == true || isAdmin());
       allow list: if resource.data.published == true || isAdmin();

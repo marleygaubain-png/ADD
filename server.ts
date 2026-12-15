@@ -40,13 +40,22 @@ import {
 import {
   canUnlockReferralCoupon,
   computeOneMonthExpiryDate,
+  generateClientReferralCode,
   isValidReferralCodeFormat,
   normalizeReferralCode,
 } from './src/lib/rewards.ts';
+import {
+  ALLOWED_DELIVERABLE_EXTENSIONS,
+  MAX_DELIVERABLE_BYTES,
+  isValidDeliverableCategory,
+} from './src/lib/deliverables.ts';
+import { addMonthsToDate, formatShortDate } from './src/lib/contract.ts';
 import type {
   AddonId,
   AgencyClient,
   ClientBuildStatus,
+  ClientDeliverable,
+  DeliverableCategory,
   GatewayTransaction,
   LeadStatus,
   MaintenanceCoupon,
@@ -93,8 +102,31 @@ const PROMO_CODES: Record<
   TRADEPRO: { label: '$25 Off Setup Fee', setupDiscount: 25 },
 };
 
-// In-memory agency records for the Owner Portal (seeded with Skip The Shop L.L.C. flagship build + diverse business types)
+// In-memory agency records for the Owner Portal (seeded with Skip The Shop L.L.C. flagship build + Demo client account)
 const agencyClients: AgencyClient[] = [
+  {
+    id: 'cli_apex_demo',
+    businessName: 'Apex Auto Care (Demo)',
+    trade: 'Automotive & Repair',
+    city: 'Salt Lake City, UT',
+    domain: 'apexautocare.site',
+    planId: 'growth_plan',
+    planName: 'Zero-Down Growth Plan',
+    monthlyMrr: 149,
+    setupPaid: 570,
+    maintenanceActive: true,
+    maintenanceMonthlyAmount: 50,
+    priorityTurnaround: false,
+    selectedAddons: ['logo_3d', 'business_cards', 'google_business_seo'],
+    status: 'live',
+    contact: '(801) 555-4821',
+    email: 'alex@apexautocare.example',
+    phoneNumber: '(801) 555-4821',
+    referralCode: 'AM4821',
+    ownerId: 'demo_client_01',
+    notes: 'Demo client account (Alex Mercer · Code AM4821). 12-month contract active Aug 15, 2026 – Aug 15, 2027.',
+    createdAt: 'Aug 15, 2026',
+  },
   {
     id: 'cli_skiptheshop',
     businessName: 'Skip The Shop L.L.C.',
@@ -110,7 +142,11 @@ const agencyClients: AgencyClient[] = [
     priorityTurnaround: false,
     selectedAddons: ['google_business_seo', 'branded_email_domain'],
     status: 'live',
-    contact: 'Northern Utah Flagship Client',
+    contact: '(801) 555-1900',
+    email: 'billing@skiptheshop.site',
+    phoneNumber: '(801) 555-1900',
+    referralCode: 'MA1900',
+    ownerId: 'cli_skiptheshop_owner',
     notes: '17-digit VIN decoder, 5-mi free / 20-mi driving coverage, Month 1 free bug fixes + $100/mo maintenance active.',
     createdAt: 'Dec 1, 2026',
   },
@@ -130,6 +166,10 @@ const agencyClients: AgencyClient[] = [
     selectedAddons: ['logo_3d', 'business_cards', 'priority_turnaround'],
     status: 'live',
     contact: '(801) 555-0129',
+    email: 'owner@lumieremedspa.co',
+    phoneNumber: '(801) 555-0129',
+    referralCode: 'CB0129',
+    ownerId: 'cli_lumiere_owner',
     notes: 'Launched in 8 days with 3D Logo Kit, QR Business Cards, and Priority Turnaround. 12-mo contract (maintenance included → $50/mo after).',
     createdAt: 'Dec 9, 2026',
   },
@@ -149,6 +189,10 @@ const agencyClients: AgencyClient[] = [
     selectedAddons: ['social_launch_kit'],
     status: 'building',
     contact: 'hello@summitadvisory.co',
+    email: 'hello@summitadvisory.co',
+    phoneNumber: '(385) 555-3318',
+    referralCode: 'EA3318',
+    ownerId: 'cli_summit_owner',
     notes: 'Standard 2-week build + Social Launch Kit. Configuring 2-hour workshop blocks before DNS cutover.',
     createdAt: 'Dec 13, 2026',
   },
@@ -227,7 +271,7 @@ const referralRecords: ReferralRecord[] = [
   {
     id: 'ref_seed_1',
     referrerUid: 'demo_client_01',
-    referralCode: 'ADD-APEX-01',
+    referralCode: 'AM4821',
     referredBusinessName: 'Wasatch Mobile Detailing',
     referredContact: '(801) 555-0184',
     status: 'build_accepted',
@@ -241,7 +285,7 @@ const referralRecords: ReferralRecord[] = [
   {
     id: 'ref_seed_2',
     referrerUid: 'demo_client_01',
-    referralCode: 'ADD-APEX-01',
+    referralCode: 'AM4821',
     referredBusinessName: 'Summit Window & Gutter Co.',
     referredContact: '(385) 555-0197',
     status: 'signed_up',
@@ -258,13 +302,163 @@ const rewardCoupons: MaintenanceCoupon[] = [
     id: 'cpn_seed_1',
     ownerId: 'demo_client_01',
     code: 'FREE-MAINT-1042',
-    referralCode: 'ADD-APEX-01',
+    referralCode: 'AM4821',
     referredBusinessName: 'Wasatch Mobile Detailing',
     status: 'available',
     redemptionMode: 'none',
     createdAt: 'Dec 11, 2026',
   },
 ];
+
+// Owner-uploaded Client Deliverables (stored cleanly on disk in uploads/deliverables/, metadata in memory)
+const DELIVERABLES_DIR = path.resolve(process.cwd(), 'uploads', 'deliverables');
+
+function ensureSeedDeliverableFiles() {
+  fs.mkdirSync(DELIVERABLES_DIR, { recursive: true });
+  const seedAssets: Record<string, string> = {
+    'seed_apex_business_card.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="700" height="400" viewBox="0 0 700 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B14"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect width="700" height="400" rx="22" fill="url(#bg)"/>
+  <rect x="0" y="0" width="700" height="10" fill="url(#accent)"/>
+  <text x="48" y="88" fill="#38BDF8" font-family="system-ui,sans-serif" font-size="14" font-weight="700" letter-spacing="3">AUBAIN DESIGN &amp; DIGITAL · PRINT READY 3.5x2</text>
+  <text x="48" y="156" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="40" font-weight="800">APEX AUTO CARE</text>
+  <text x="48" y="194" fill="#94A3B8" font-family="system-ui,sans-serif" font-size="18">Alex Mercer · Mobile Maintenance &amp; Diagnostics</text>
+  <text x="48" y="274" fill="#E2E8F0" font-family="monospace" font-size="18">(801) 555-4821</text>
+  <text x="48" y="306" fill="#38BDF8" font-family="monospace" font-size="18">apexautocare.site</text>
+  <text x="48" y="346" fill="#64748B" font-family="system-ui,sans-serif" font-size="14">Salt Lake City, UT · Instant Quotes &amp; Live Booking</text>
+  <rect x="506" y="138" width="146" height="146" rx="14" fill="#FFFFFF"/>
+  <g fill="#070B14">
+    <rect x="522" y="154" width="34" height="34"/><rect x="528" y="160" width="22" height="22" fill="#FFF"/><rect x="534" y="166" width="10" height="10"/>
+    <rect x="602" y="154" width="34" height="34"/><rect x="608" y="160" width="22" height="22" fill="#FFF"/><rect x="614" y="166" width="10" height="10"/>
+    <rect x="522" y="234" width="34" height="34"/><rect x="528" y="240" width="22" height="22" fill="#FFF"/><rect x="534" y="246" width="10" height="10"/>
+    <rect x="568" y="158" width="12" height="12"/><rect x="584" y="170" width="12" height="12"/>
+    <rect x="568" y="194" width="24" height="24" fill="#2563EB"/><rect x="536" y="200" width="18" height="14"/>
+    <rect x="604" y="202" width="24" height="14"/><rect x="572" y="234" width="14" height="28"/>
+    <rect x="598" y="230" width="34" height="14"/><rect x="604" y="252" width="26" height="14"/>
+  </g>
+  <text x="579" y="310" text-anchor="middle" fill="#94A3B8" font-family="system-ui,sans-serif" font-size="13" font-weight="700">SCAN TO BOOK</text>
+</svg>`,
+    'seed_apex_booking_qr.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="580" viewBox="0 0 520 580">
+  <rect width="520" height="580" rx="28" fill="#070B14"/>
+  <rect x="20" y="20" width="480" height="540" rx="20" fill="none" stroke="#38BDF8" stroke-width="3" stroke-opacity="0.5"/>
+  <text x="260" y="74" text-anchor="middle" fill="#38BDF8" font-family="system-ui,sans-serif" font-size="16" font-weight="800" letter-spacing="3">SCAN FOR INSTANT QUOTE</text>
+  <text x="260" y="114" text-anchor="middle" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="30" font-weight="800">APEX AUTO CARE</text>
+  <rect x="95" y="144" width="330" height="330" rx="22" fill="#FFFFFF"/>
+  <g fill="#070B14">
+    <rect x="125" y="174" width="76" height="76"/><rect x="139" y="188" width="48" height="48" fill="#FFF"/><rect x="153" y="202" width="20" height="20"/>
+    <rect x="319" y="174" width="76" height="76"/><rect x="333" y="188" width="48" height="48" fill="#FFF"/><rect x="347" y="202" width="20" height="20"/>
+    <rect x="125" y="368" width="76" height="76"/><rect x="139" y="382" width="48" height="48" fill="#FFF"/><rect x="153" y="396" width="20" height="20"/>
+    <rect x="224" y="180" width="26" height="26"/><rect x="266" y="198" width="28" height="24"/>
+    <rect x="228" y="276" width="64" height="64" rx="12" fill="#2563EB"/>
+    <text x="260" y="317" text-anchor="middle" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="22" font-weight="800">GO</text>
+    <rect x="132" y="282" width="48" height="24"/><rect x="340" y="280" width="48" height="26"/>
+    <rect x="228" y="376" width="28" height="58"/><rect x="278" y="368" width="54" height="26"/>
+    <rect x="316" y="412" width="68" height="28"/>
+  </g>
+  <text x="260" y="520" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="20" font-weight="700">apexautocare.site</text>
+</svg>`,
+    'seed_apex_brand_kit.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420">
+  <rect width="720" height="420" rx="20" fill="#F4F7FB"/>
+  <rect x="0" y="0" width="720" height="86" fill="#070B14"/>
+  <text x="40" y="46" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="24" font-weight="800">APEX AUTO CARE — 3D BRAND KIT SHEET</text>
+  <text x="40" y="68" fill="#38BDF8" font-family="monospace" font-size="13">DELIVERED BY AUBAIN DESIGN AND DIGITAL (ADD)</text>
+  <rect x="40" y="116" width="280" height="264" rx="18" fill="#070B14"/>
+  <polygon points="180,152 252,272 108,272" fill="#2563EB"/>
+  <polygon points="180,180 228,262 132,262" fill="#38BDF8"/>
+  <text x="180" y="324" text-anchor="middle" fill="#FFFFFF" font-family="system-ui,sans-serif" font-size="24" font-weight="800">APEX</text>
+  <text x="180" y="348" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="12" letter-spacing="3">AUTO CARE</text>
+  <text x="356" y="142" fill="#070B14" font-family="system-ui,sans-serif" font-size="16" font-weight="800">BRAND COLOR PALETTE</text>
+  <rect x="356" y="160" width="150" height="62" rx="12" fill="#070B14"/><text x="372" y="198" fill="#FFF" font-family="monospace" font-size="14">#070B14</text>
+  <rect x="524" y="160" width="150" height="62" rx="12" fill="#2563EB"/><text x="540" y="198" fill="#FFF" font-family="monospace" font-size="14">#2563EB</text>
+  <rect x="356" y="236" width="150" height="62" rx="12" fill="#38BDF8"/><text x="372" y="274" fill="#070B14" font-family="monospace" font-size="14" font-weight="700">#38BDF8</text>
+  <rect x="524" y="236" width="150" height="62" rx="12" fill="#E2E8F0"/><text x="540" y="274" fill="#070B14" font-family="monospace" font-size="14">#E2E8F0</text>
+  <text x="356" y="338" fill="#334155" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Included Exports: Vector SVG, Transparent PNG, Social Avatar</text>
+  <text x="356" y="362" fill="#64748B" font-family="system-ui,sans-serif" font-size="13">Prepared exclusively for Alex Mercer · Account Code AM4821</text>
+</svg>`,
+  };
+
+  for (const [filename, content] of Object.entries(seedAssets)) {
+    const targetPath = path.join(DELIVERABLES_DIR, filename);
+    if (!fs.existsSync(targetPath)) {
+      fs.writeFileSync(targetPath, content, 'utf8');
+    }
+  }
+}
+
+ensureSeedDeliverableFiles();
+
+const clientDeliverables: ClientDeliverable[] = [
+  {
+    id: 'deliv_seed_cards',
+    clientId: 'cli_apex_demo',
+    clientName: 'Apex Auto Care (Demo)',
+    clientEmail: 'alex@apexautocare.example',
+    referralCode: 'AM4821',
+    ownerId: 'demo_client_01',
+    title: 'Print-Ready Business Card Design (Front & Back + QR)',
+    category: 'business_cards',
+    fileName: 'apex-business-card-qr.svg',
+    fileSizeBytes: 2480,
+    mimeType: 'image/svg+xml',
+    fileUrl: '/api/deliverables/file/seed_apex_business_card.svg',
+    notes: '3.5" x 2" double-sided print layout with live booking QR code and metallic dark border.',
+    uploadedBy: 'MarleyA',
+    createdAt: 'Dec 2, 2026',
+  },
+  {
+    id: 'deliv_seed_qr',
+    clientId: 'cli_apex_demo',
+    clientName: 'Apex Auto Care (Demo)',
+    clientEmail: 'alex@apexautocare.example',
+    referralCode: 'AM4821',
+    ownerId: 'demo_client_01',
+    title: 'Direct Booking & 5-Star Review QR Code Pack',
+    category: 'qr_codes',
+    fileName: 'apex-direct-booking-qr.svg',
+    fileSizeBytes: 1860,
+    mimeType: 'image/svg+xml',
+    fileUrl: '/api/deliverables/file/seed_apex_booking_qr.svg',
+    notes: 'High-contrast vector QR badge ready for truck decals, invoices, and counter signs.',
+    uploadedBy: 'MarleyA',
+    createdAt: 'Dec 5, 2026',
+  },
+  {
+    id: 'deliv_seed_logo',
+    clientId: 'cli_apex_demo',
+    clientName: 'Apex Auto Care (Demo)',
+    clientEmail: 'alex@apexautocare.example',
+    referralCode: 'AM4821',
+    ownerId: 'demo_client_01',
+    title: '3D Logo & Brand Identity Master Sheet',
+    category: 'logo_brand',
+    fileName: 'apex-3d-brand-kit.svg',
+    fileSizeBytes: 2940,
+    mimeType: 'image/svg+xml',
+    fileUrl: '/api/deliverables/file/seed_apex_brand_kit.svg',
+    notes: 'Primary emblem, hex color codes (#070B14 / #2563EB / #38BDF8), and social avatar lockup.',
+    uploadedBy: 'MarleyA',
+    createdAt: 'Dec 8, 2026',
+  },
+];
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+};
 
 // Public verified Google Reviews & Website Reviews (merged with Firestore /reviews on the client)
 const publicReviews: TestimonialReview[] = [
@@ -350,7 +544,8 @@ Accurate facts about Aubain Design and Digital (ADD):
 - Founding 10 Launch Sale (25% OFF with code LAUNCH10 — for our first 10 clients only):
   1. Zero-Down Growth Plan: $150 one-time setup (Regular full price $200) + $149/mo on a 12-month contract (Regular full price $199/mo) with code LAUNCH10. Full website maintenance, hosting, bug fixes, and updates are INCLUDED during the 12-month contract. After the 12-month contract ends, maintenance continues at just $50/mo until canceled anytime.
   2. The Outright Build: $1,200 total (Regular full price $1,600 — save $400 with code LAUNCH10; $600 50% deposit vs $800 full). Includes Month 1 FREE for bug fixes & adjustments, plus an optional $100/mo Website Maintenance subscription (Regular $133/mo) that can be canceled anytime.
-- Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code. For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 1-Month Free Website Maintenance coupon. They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a standalone one-time 30-day maintenance pass with no subscription required).
+- Client Account Portal (My Account): Shows each client's active contract & time remaining, billing & receipts, active & available Day-One Add-Ons, downloadable products uploaded directly by the ADD team (business card designs, QR codes, social media bundles, 3D logos), and Referral Rewards.
+- Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code made of their First & Last Initials plus the last 4 digits of their sign-up phone number (for example, MA1900). For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 1-Month Free Website Maintenance coupon. They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a standalone one-time 30-day maintenance pass with no subscription required).
 - Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 sale / $200 full) delivers in under 2 weeks.
 - Day-One Launch Add-Ons (all 25% OFF with code LAUNCH10): 3D Logo & Brand Kit ($195 sale / $260 full), Business Card Design with QR Booking Code ($75 sale / $100 full), Social Media Launch Kit ($125 sale / $167 full), Google Business Profile & Local SEO Setup ($150 sale / $200 full), Branded Domain Email Setup ($95 sale / $127 full), Flyer & Door-Hanger QR Kit ($85 sale / $113 full).
 - Featured Live Production Build: Skip The Shop L.L.C. (skiptheshop.site) — mobile automotive service with 17-digit VIN decoder, 5-mile free radius + $3/mi up to 20 miles, and custom time blocks.
@@ -446,6 +641,108 @@ async function startServer() {
         const message = err instanceof Error ? err.message : 'Invalid webhook payload';
         return res.status(400).json({ error: message });
       }
+    }
+  );
+
+  // Route-scoped higher body limit ONLY for authenticated owner deliverable file uploads (max 5MB file -> ~7MB base64)
+  app.post(
+    '/api/owner/deliverables',
+    express.json({ limit: '8mb' }),
+    requireOwnerAuth,
+    (req, res) => {
+      const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
+      const clientId =
+        typeof req.body?.clientId === 'string' ? req.body.clientId.trim().slice(0, 128) : '';
+      const rawTitle =
+        typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 140) : '';
+      const rawCategory =
+        typeof req.body?.category === 'string' ? req.body.category.trim() : 'other';
+      const category: DeliverableCategory = isValidDeliverableCategory(rawCategory)
+        ? rawCategory
+        : 'other';
+      const rawFileName =
+        typeof req.body?.fileName === 'string' ? req.body.fileName.trim().slice(0, 160) : '';
+      const notes =
+        typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 400) : '';
+      const rawBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64.trim() : '';
+
+      const matchedClient = agencyClients.find((c) => c.id === clientId);
+      const clientName =
+        matchedClient?.businessName ||
+        (typeof req.body?.clientName === 'string' ? req.body.clientName.trim().slice(0, 120) : '');
+      const clientEmail =
+        matchedClient?.email ||
+        (typeof req.body?.clientEmail === 'string'
+          ? req.body.clientEmail.trim().toLowerCase().slice(0, 160)
+          : '');
+      const rawRefCode =
+        matchedClient?.referralCode ||
+        (typeof req.body?.referralCode === 'string' ? req.body.referralCode : '');
+      const referralCode = rawRefCode
+        ? normalizeReferralCode(rawRefCode)
+        : generateClientReferralCode(clientName || 'Client', matchedClient?.phoneNumber || '');
+      const ownerId =
+        matchedClient?.ownerId ||
+        (referralCode === 'AM4821' ? 'demo_client_01' : `owner_${referralCode.toLowerCase()}`);
+
+      if (!clientName) {
+        return res.status(400).json({ error: 'Select a client account before uploading a file.' });
+      }
+      if (rawTitle.length < 2) {
+        return res.status(400).json({ error: 'Enter a product title (at least 2 characters).' });
+      }
+      if (!rawFileName || !rawBase64) {
+        return res.status(400).json({ error: 'Choose a file to upload (PNG, JPG, WEBP, SVG, PDF, or ZIP).' });
+      }
+
+      const ext = path.extname(rawFileName).toLowerCase();
+      if (!ALLOWED_DELIVERABLE_EXTENSIONS.has(ext)) {
+        return res.status(400).json({
+          error: 'Unsupported file type. Allowed formats: PNG, JPG, WEBP, SVG, PDF, or ZIP.',
+        });
+      }
+
+      // Strip optional data URL prefix (e.g., data:image/png;base64,...)
+      const base64Clean = rawBase64.includes(',') ? rawBase64.split(',').pop() || '' : rawBase64;
+      let fileBuffer: Buffer;
+      try {
+        fileBuffer = Buffer.from(base64Clean, 'base64');
+      } catch {
+        return res.status(400).json({ error: 'Invalid file encoding.' });
+      }
+
+      if (!fileBuffer.length || fileBuffer.length > MAX_DELIVERABLE_BYTES) {
+        return res.status(400).json({ error: 'File must be between 1 byte and 5 MB.' });
+      }
+
+      const safeStoredName = `deliv_${crypto.randomBytes(8).toString('hex')}${ext}`;
+      const targetPath = path.join(DELIVERABLES_DIR, safeStoredName);
+      fs.mkdirSync(DELIVERABLES_DIR, { recursive: true });
+      fs.writeFileSync(targetPath, fileBuffer);
+
+      const safeDisplayFileName = path.basename(rawFileName).replace(/[^a-zA-Z0-9._ -]/g, '_');
+      const mimeType = MIME_BY_EXT[ext] || 'application/octet-stream';
+
+      const newDeliverable: ClientDeliverable = {
+        id: `deliv_${crypto.randomBytes(5).toString('hex')}`,
+        clientId: matchedClient?.id || clientId || `cli_${crypto.randomBytes(4).toString('hex')}`,
+        clientName,
+        clientEmail: clientEmail || undefined,
+        referralCode,
+        ownerId,
+        title: rawTitle,
+        category,
+        fileName: safeDisplayFileName,
+        fileSizeBytes: fileBuffer.length,
+        mimeType,
+        fileUrl: `/api/deliverables/file/${safeStoredName}`,
+        notes: notes || undefined,
+        uploadedBy: ownerUser,
+        createdAt: formatToday(),
+      };
+
+      clientDeliverables.unshift(newDeliverable);
+      return res.status(201).json({ deliverable: newDeliverable });
     }
   );
 
@@ -568,13 +865,93 @@ async function startServer() {
         totalTransactions: gatewayTransactions.length,
         pendingReferrals,
         couponsIssued: rewardCoupons.length,
+        totalDeliverables: clientDeliverables.length,
       },
       clients: agencyClients,
       leads: ownerLeads,
       transactions: gatewayTransactions,
       referrals: referralRecords,
       coupons: rewardCoupons,
+      deliverables: clientDeliverables,
     });
+  });
+
+  app.get('/api/owner/deliverables', requireOwnerAuth, (_req, res) => {
+    return res.json({ deliverables: clientDeliverables });
+  });
+
+  app.delete('/api/owner/deliverables/:id', requireOwnerAuth, (req, res) => {
+    const idx = clientDeliverables.findIndex((d) => d.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: 'Deliverable not found.' });
+    const [removed] = clientDeliverables.splice(idx, 1);
+    const storedName = path.basename(removed.fileUrl || '');
+    if (storedName && !storedName.startsWith('seed_') && /^[a-zA-Z0-9._-]+$/.test(storedName)) {
+      const targetPath = path.resolve(DELIVERABLES_DIR, storedName);
+      if (targetPath.startsWith(DELIVERABLES_DIR) && fs.existsSync(targetPath)) {
+        try {
+          fs.unlinkSync(targetPath);
+        } catch {
+          // Ignore file removal error
+        }
+      }
+    }
+    return res.json({ ok: true });
+  });
+
+  // Strictly single-tenant client deliverables query (matches ONLY this client's referralCode, email, or ownerId)
+  app.get('/api/deliverables/by-account', (req, res) => {
+    const rawCode = typeof req.query.referralCode === 'string' ? req.query.referralCode : '';
+    const referralCode = rawCode.trim() ? normalizeReferralCode(rawCode) : '';
+    const email =
+      typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase().slice(0, 160) : '';
+    const ownerId =
+      typeof req.query.ownerId === 'string' ? req.query.ownerId.trim().slice(0, 128) : '';
+
+    if (!referralCode && !email && !ownerId) {
+      return res.status(400).json({ error: 'Account identifier required.' });
+    }
+
+    const matching = clientDeliverables.filter((item) => {
+      if (referralCode && item.referralCode === referralCode) return true;
+      if (email && item.clientEmail && item.clientEmail.toLowerCase() === email) return true;
+      if (ownerId && item.ownerId === ownerId) return true;
+      return false;
+    });
+
+    return res.json({ deliverables: matching });
+  });
+
+  // Serve uploaded deliverable file safely with path-traversal protection and sandboxed SVG headers
+  app.get('/api/deliverables/file/:filename', (req, res) => {
+    const rawName = String(req.params.filename || '');
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+      return res.status(400).json({ error: 'Invalid file name.' });
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const mime = MIME_BY_EXT[ext];
+    if (!mime) {
+      return res.status(400).json({ error: 'Unsupported file format.' });
+    }
+
+    const resolvedPath = path.resolve(DELIVERABLES_DIR, safeName);
+    if (!resolvedPath.startsWith(DELIVERABLES_DIR) || !fs.existsSync(resolvedPath)) {
+      return res.status(404).json({ error: 'Deliverable file not found.' });
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', mime);
+    if (ext === '.svg') {
+      res.setHeader('Content-Security-Policy', 'sandbox');
+    }
+    if (req.query.download === '1') {
+      const requestedName =
+        typeof req.query.name === 'string'
+          ? path.basename(req.query.name).replace(/[^a-zA-Z0-9._-]/g, '_')
+          : safeName;
+      res.setHeader('Content-Disposition', `attachment; filename="${requestedName || safeName}"`);
+    }
+    return res.sendFile(resolvedPath);
   });
 
   app.post('/api/owner/clients', requireOwnerAuth, (req, res) => {
@@ -728,7 +1105,7 @@ async function startServer() {
       } else {
         referralRecords.unshift({
           id: `ref_${crypto.randomBytes(4).toString('hex')}`,
-          referrerUid: lead.referralCode === 'ADD-APEX-01' ? 'demo_client_01' : lead.referralCode,
+          referrerUid: lead.referralCode === 'AM4821' ? 'demo_client_01' : lead.referralCode,
           referralCode: lead.referralCode,
           referredBusinessName: lead.businessName,
           referredContact: lead.contact,
@@ -885,7 +1262,7 @@ async function startServer() {
     }
     if (normalizedRef && !isValidReferralCodeFormat(normalizedRef)) {
       return res.status(400).json({
-        error: 'Referral code must be 4–24 letters, numbers, or dashes (e.g., ADD-APEX-01).',
+        error: 'Referral code must be 4–24 letters, numbers, or dashes (e.g., MA1900).',
       });
     }
 
@@ -908,7 +1285,7 @@ async function startServer() {
     if (normalizedRef) {
       referralRecords.unshift({
         id: `ref_${crypto.randomBytes(4).toString('hex')}`,
-        referrerUid: normalizedRef === 'ADD-APEX-01' ? 'demo_client_01' : normalizedRef,
+        referrerUid: normalizedRef === 'AM4821' ? 'demo_client_01' : normalizedRef,
         referralCode: normalizedRef,
         referredBusinessName: businessName,
         referredContact: contact,
@@ -1297,6 +1674,14 @@ async function startServer() {
         createdAt: formatToday(),
       });
 
+      const nowDate = new Date();
+      const contractStartDate = formatShortDate(nowDate);
+      const contractMonthsTotal = plan.id === 'growth_plan' ? 12 : 0;
+      const contractEndDate =
+        contractMonthsTotal > 0 ? formatShortDate(addMonthsToDate(nowDate, contractMonthsTotal)) : undefined;
+      const phoneNumber =
+        typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim().slice(0, 40) : '';
+
       return res.json({
         mode: 'sandbox',
         status: 'paid',
@@ -1318,9 +1703,13 @@ async function startServer() {
         addonsTotal: totals.addonsTotal,
         billingEmail,
         businessName,
+        phoneNumber,
         cardBrand,
         cardLast4,
         nextBillingDate,
+        contractStartDate,
+        contractEndDate,
+        contractMonthsTotal,
       });
     } catch (err) {
       const message =

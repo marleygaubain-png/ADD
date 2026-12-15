@@ -48,11 +48,15 @@ export interface CheckoutCompletionPayload {
   selectedAddons: AddonId[];
   billingEmail: string;
   businessName: string;
+  phoneNumber?: string;
   cardBrand: string;
   cardLast4: string;
   gatewayMode: GatewayMode;
   sessionRef: string;
   nextBillingDate: string;
+  contractStartDate?: string;
+  contractEndDate?: string;
+  contractMonthsTotal?: number;
 }
 
 interface SubscriptionGatewayModalProps {
@@ -88,6 +92,7 @@ export function SubscriptionGatewayModal({
   const [businessName, setBusinessName] = useState(
     defaultBusinessName || user?.businessName || ''
   );
+  const [phoneNumber, setPhoneNumber] = useState(user?.phoneNumber || '');
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvc, setCardCvc] = useState('');
@@ -134,6 +139,9 @@ export function SubscriptionGatewayModal({
     }
     if ((defaultBusinessName || user?.businessName) && !businessName) {
       setBusinessName(defaultBusinessName || user?.businessName || '');
+    }
+    if (user?.phoneNumber && !phoneNumber) {
+      setPhoneNumber(user.phoneNumber);
     }
   }, [user, defaultBusinessName]);
 
@@ -263,6 +271,7 @@ export function SubscriptionGatewayModal({
           applyLaunchCode: launchCodeApplied,
           billingEmail: billingEmail.trim(),
           businessName: businessName.trim(),
+          phoneNumber: phoneNumber.trim(),
           promoCode: appliedPromo?.code || '',
           ...(gatewayMode === 'sandbox'
             ? {
@@ -308,11 +317,15 @@ export function SubscriptionGatewayModal({
         selectedAddons: normalizeAddonIds(data.selectedAddons, Boolean(data.priorityTurnaround)),
         billingEmail: data.billingEmail,
         businessName: data.businessName,
+        phoneNumber: data.phoneNumber || phoneNumber.trim() || undefined,
         cardBrand: data.cardBrand || detectCardBrand(cardNumber),
         cardLast4: data.cardLast4,
         gatewayMode: data.mode,
         sessionRef: data.sessionRef,
         nextBillingDate: data.nextBillingDate,
+        contractStartDate: data.contractStartDate,
+        contractEndDate: data.contractEndDate,
+        contractMonthsTotal: data.contractMonthsTotal,
       });
       onClose();
     } catch (err) {
@@ -711,23 +724,46 @@ export function SubscriptionGatewayModal({
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="checkout-billing-email"
-                className="block text-xs font-semibold text-[#070B14] mb-1.5"
-              >
-                Billing Email *
-              </label>
-              <input
-                id="checkout-billing-email"
-                type="email"
-                required
-                value={billingEmail}
-                onChange={(e) => setBillingEmail(e.target.value)}
-                placeholder="owner@yourbusiness.com"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label
+                  htmlFor="checkout-billing-email"
+                  className="block text-xs font-semibold text-[#070B14] mb-1.5"
+                >
+                  Billing Email *
+                </label>
+                <input
+                  id="checkout-billing-email"
+                  type="email"
+                  required
+                  value={billingEmail}
+                  onChange={(e) => setBillingEmail(e.target.value)}
+                  placeholder="owner@yourbusiness.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="checkout-signup-phone"
+                  className="block text-xs font-semibold text-[#070B14] mb-1.5"
+                >
+                  Sign-Up Phone (For Rewards Code)
+                </label>
+                <input
+                  id="checkout-signup-phone"
+                  type="tel"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="(801) 555-1900"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
             </div>
+            <p className="text-[11px] text-[#64748B] -mt-2">
+              Your personal referral code uses your First &amp; Last initials + the last 4 digits of
+              your sign-up number (e.g., <span className="font-mono font-bold text-[#070B14]">MA1900</span>).
+            </p>
 
             {gatewayMode === 'sandbox' && (
               <div className="space-y-3.5 pt-2 border-t border-[#DCE4F0]">

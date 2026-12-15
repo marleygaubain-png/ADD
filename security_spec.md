@@ -9,6 +9,7 @@
 5. **Subscription & Immutable Invoices (`subscriptions/{userId}`, `invoices/{invoiceId}`)**: Users can only read/manage their own subscription record and view their own billing invoices. Invoices are immutable after creation (non-admins cannot edit or delete historical receipts).
 6. **Temporal & Structural Integrity**: Every `createdAt` and `updatedAt` timestamp must match `request.time` (server timestamp). Every string field has strict `.size()` bounds matching `firebase-blueprint.json`, and every document ID matches `^[a-zA-Z0-9_-]{1,128}$`.
 7. **Referral Maintenance Coupons (`coupons/{couponId}`)**: Only verified agency admins can create (`issue`) a free-month maintenance coupon (after a referred customer signs up and has their site build accepted). Owning clients (`ownerId == request.auth.uid`) may read their own coupons and perform a single one-time transition from `status == 'available'` to `status == 'redeemed'` with strict `affectedKeys().hasOnly(...)` allowlisting and terminal locking once redeemed.
+8. **Client Deliverables Vault (`deliverables/{deliverableId}`)**: Only verified agency admins may create, update, or delete uploaded client product metadata (business card designs, QR codes, social media bundles, logos, flyers). Each client may strictly `get` and `list` only deliverables whose `ownerId == request.auth.uid`, preventing cross-tenant asset leakage.
 
 ## 2. The "Dirty Dozen" Payloads (Must All Be Denied)
 

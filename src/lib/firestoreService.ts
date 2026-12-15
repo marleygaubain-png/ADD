@@ -16,10 +16,14 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from './firebase';
 import { generateClientReferralCode } from './rewards';
+import { normalizeAddonIds } from './pricing';
 import { createDefaultEngineConfig, createSeedBookings } from './seedData';
 import type {
+  AddonId,
   BookingEngineConfig,
   BookingStatus,
+  ClientDeliverable,
+  DeliverableCategory,
   InvoiceRecord,
   JobBooking,
   MaintenanceCoupon,
@@ -64,10 +68,13 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
       const data = snap.data();
       const resolvedBiz =
         typeof data.businessName === 'string' ? data.businessName : user.businessName;
+      const resolvedName = String(data.displayName || user.displayName || 'Business Owner');
+      const resolvedPhone =
+        typeof data.phoneNumber === 'string' ? data.phoneNumber : user.phoneNumber;
       const existingCode =
         typeof data.referralCode === 'string' && data.referralCode.trim()
           ? data.referralCode.trim().toUpperCase()
-          : generateClientReferralCode(resolvedBiz || String(data.displayName || user.displayName), user.uid);
+          : generateClientReferralCode(resolvedName, resolvedPhone || '', user.uid);
 
       if (!data.referralCode) {
         await updateDoc(ref, {
@@ -79,8 +86,9 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
       return {
         uid: user.uid,
         email: String(data.email || user.email),
-        displayName: String(data.displayName || user.displayName),
+        displayName: resolvedName,
         businessName: resolvedBiz,
+        phoneNumber: resolvedPhone,
         referralCode: existingCode,
         role: data.role === 'admin' ? 'admin' : 'client',
         photoURL: user.photoURL,
@@ -90,11 +98,12 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
     const assignedRole: 'client' | 'admin' =
       user.email.toLowerCase() === 'marleygaubain@gmail.com' ? 'admin' : 'client';
     const generatedCode = generateClientReferralCode(
-      user.businessName || user.displayName || 'Client',
+      user.displayName || user.businessName || 'Client',
+      user.phoneNumber || '',
       user.uid
     );
 
-    await setDoc(ref, {
+    const payload: Record<string, unknown> = {
       uid: clampString(user.uid, 128),
       email: clampString(user.email, 160),
       displayName: clampString(user.displayName || 'Business Owner', 120),
@@ -103,7 +112,12 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
       role: assignedRole,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (user.phoneNumber && user.phoneNumber.trim()) {
+      payload.phoneNumber = clampString(user.phoneNumber, 40);
+    }
+
+    await setDoc(ref, payload);
 
     return {
       ...user,
@@ -112,6 +126,33 @@ export async function ensureUserProfile(user: UserProfile): Promise<UserProfile>
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateUserPhoneAndReferralCode(
+  uid: string,
+  displayName: string,
+  phoneNumber: string,
+  businessName?: string
+): Promise<{ displayName: string; phoneNumber: string; referralCode: string }> {
+  const path = `users/${uid}`;
+  const cleanName = clampString(displayName || 'Business Owner', 120);
+  const cleanPhone = clampString(phoneNumber, 40);
+  const referralCode = generateClientReferralCode(cleanName, cleanPhone, uid);
+  try {
+    const payload: Record<string, unknown> = {
+      displayName: cleanName,
+      phoneNumber: cleanPhone,
+      referralCode,
+      updatedAt: serverTimestamp(),
+    };
+    if (businessName && businessName.trim()) {
+      payload.businessName = clampString(businessName, 120);
+    }
+    await updateDoc(doc(db, 'users', uid), payload);
+    return { displayName: cleanName, phoneNumber: cleanPhone, referralCode };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -232,6 +273,10 @@ export async function activateSubscriptionAndInvoice(params: {
   gatewayMode: SubscriptionRecord['gatewayMode'];
   sessionRef: string;
   nextBillingDate: string;
+  contractStartDate?: string;
+  contractEndDate?: string;
+  contractMonthsTotal?: number;
+  selectedAddons?: AddonId[];
   hasExistingSub: boolean;
   invoiceDescription: string;
   invoiceAmount: number;
@@ -243,7 +288,7 @@ export async function activateSubscriptionAndInvoice(params: {
     const invRef = doc(db, 'invoices', invoiceId);
     const batch = writeBatch(db);
 
-    const sharedFields = {
+    const sharedFields: Record<string, unknown> = {
       planId: params.planId,
       planName: clampString(params.planName, 100),
       status: 'active',
@@ -259,8 +304,19 @@ export async function activateSubscriptionAndInvoice(params: {
       gatewayMode: params.gatewayMode,
       sessionRef: clampString(params.sessionRef, 120),
       nextBillingDate: clampString(params.nextBillingDate, 30),
+      selectedAddons: normalizeAddonIds(params.selectedAddons || []),
       updatedAt: serverTimestamp(),
     };
+
+    if (params.contractStartDate) {
+      sharedFields.contractStartDate = clampString(params.contractStartDate, 30);
+    }
+    if (params.contractEndDate) {
+      sharedFields.contractEndDate = clampString(params.contractEndDate, 30);
+    }
+    if (typeof params.contractMonthsTotal === 'number') {
+      sharedFields.contractMonthsTotal = Math.max(0, Math.min(60, Math.round(params.contractMonthsTotal)));
+    }
 
     if (params.hasExistingSub) {
       batch.update(subRef, sharedFields);
@@ -402,8 +458,9 @@ export function subscribeWorkspaceData(params: {
   onSubscription: (sub: SubscriptionRecord | null) => void;
   onInvoices: (invoices: InvoiceRecord[]) => void;
   onCoupons?: (coupons: MaintenanceCoupon[]) => void;
+  onDeliverables?: (deliverables: ClientDeliverable[]) => void;
 }): () => void {
-  const { uid, onEngine, onBookings, onSubscription, onInvoices, onCoupons } = params;
+  const { uid, onEngine, onBookings, onSubscription, onInvoices, onCoupons, onDeliverables } = params;
 
   const unsubEngine = onSnapshot(
     doc(db, 'engines', uid),
@@ -504,6 +561,14 @@ export function subscribeWorkspaceData(params: {
         gatewayMode: d.gatewayMode,
         sessionRef: String(d.sessionRef),
         nextBillingDate: String(d.nextBillingDate),
+        contractStartDate:
+          typeof d.contractStartDate === 'string' ? d.contractStartDate : undefined,
+        contractEndDate: typeof d.contractEndDate === 'string' ? d.contractEndDate : undefined,
+        contractMonthsTotal:
+          typeof d.contractMonthsTotal === 'number' ? Number(d.contractMonthsTotal) : undefined,
+        selectedAddons: Array.isArray(d.selectedAddons)
+          ? normalizeAddonIds(d.selectedAddons)
+          : undefined,
         createdAt: formatFirestoreDate(d.createdAt),
         updatedAt: formatFirestoreDate(d.updatedAt),
       });
@@ -569,12 +634,61 @@ export function subscribeWorkspaceData(params: {
     );
   }
 
+  let unsubDeliverables = () => {};
+  if (onDeliverables) {
+    const deliverablesQuery = query(
+      collection(db, 'deliverables'),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    unsubDeliverables = onSnapshot(
+      deliverablesQuery,
+      (snap) => {
+        const items: ClientDeliverable[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const validCategories: DeliverableCategory[] = [
+            'business_cards',
+            'qr_codes',
+            'social_media',
+            'logo_brand',
+            'flyers_print',
+            'seo_domain',
+            'other',
+          ];
+          const cat = validCategories.includes(d.category as DeliverableCategory)
+            ? (d.category as DeliverableCategory)
+            : 'other';
+          return {
+            id: docSnap.id,
+            clientId: String(d.clientId || ''),
+            clientName: String(d.clientName || ''),
+            clientEmail: typeof d.clientEmail === 'string' ? d.clientEmail : undefined,
+            referralCode: String(d.referralCode || ''),
+            ownerId: String(d.ownerId || uid),
+            title: String(d.title || 'Uploaded File'),
+            category: cat,
+            fileName: String(d.fileName || 'file'),
+            fileSizeBytes: Number(d.fileSizeBytes || 0),
+            mimeType: String(d.mimeType || 'application/octet-stream'),
+            fileUrl: String(d.fileUrl || ''),
+            notes: typeof d.notes === 'string' ? d.notes : undefined,
+            uploadedBy: String(d.uploadedBy || 'ADD Team'),
+            createdAt: formatFirestoreDate(d.createdAt),
+          };
+        });
+        onDeliverables(items);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'deliverables')
+    );
+  }
+
   return () => {
     unsubEngine();
     unsubBookings();
     unsubSub();
     unsubInvoices();
     unsubCoupons();
+    unsubDeliverables();
   };
 }
 

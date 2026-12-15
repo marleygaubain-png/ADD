@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
@@ -7,48 +7,57 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eye,
+  FileArchive,
+  FileText,
+  FolderDown,
   Gift,
   LayoutDashboard,
   Link2,
   LogOut,
   Menu,
-  Plus,
+  PackagePlus,
+  Phone,
   RefreshCw,
-  Search,
   ShieldCheck,
-  Sliders,
   Sparkles,
-  Ticket,
-  Trash2,
+  Tag,
+  UserCheck,
   Wrench,
   X,
 } from 'lucide-react';
 import {
-  BUSINESS_TYPE_OPTIONS,
   FOUNDING_CLIENT_LIMIT,
+  LAUNCH_DISCOUNT_PERCENT,
+  LAUNCH_PROMO_CODE,
   MAINTENANCE_MONTHLY_RATE,
   PACKAGE_ADDONS,
-  PLANS,
+  PACKAGE_ADDONS_MAP,
   POST_CONTRACT_MAINTENANCE_RATE,
-  PRIORITY_TURNAROUND_FEE,
-  TIME_SLOTS_BY_BLOCK,
-  calculateQuoteBreakdown,
-  computeDashboardMetrics,
   formatCurrency,
 } from '../lib/pricing';
-import { computeRewardsSummary, determineRedemptionMode } from '../lib/rewards';
+import { computeContractProgress } from '../lib/contract';
+import {
+  DELIVERABLE_CATEGORIES,
+  DELIVERABLE_CATEGORY_MAP,
+  formatFileSize,
+  isPreviewableImageMime,
+} from '../lib/deliverables';
+import {
+  computeRewardsSummary,
+  determineRedemptionMode,
+  generateClientReferralCode,
+} from '../lib/rewards';
 import type {
   AddonId,
-  BookingEngineConfig,
-  BookingStatus,
+  ClientDeliverable,
   DashboardTab,
+  DeliverableCategory,
   InvoiceRecord,
-  JobBooking,
   MaintenanceCoupon,
   PlanId,
   ReferralRecord,
   SubscriptionRecord,
-  TradeKey,
   UserProfile,
 } from '../types';
 
@@ -56,327 +65,188 @@ interface DashboardProps {
   user: UserProfile;
   activeTab: DashboardTab;
   onChangeTab: (tab: DashboardTab) => void;
-  engine: BookingEngineConfig;
-  bookings: JobBooking[];
+  businessName: string;
   subscription: SubscriptionRecord | null;
   invoices: InvoiceRecord[];
+  deliverables: ClientDeliverable[];
   referralCode: string;
   referrals: ReferralRecord[];
   coupons: MaintenanceCoupon[];
   onRedeemCoupon: (couponId: string, requestNote?: string) => Promise<MaintenanceCoupon>;
   onRefreshRewards: () => Promise<void>;
+  onRefreshDeliverables: () => Promise<void>;
+  onUpdateProfileAndPhone: (params: {
+    displayName: string;
+    phoneNumber: string;
+    businessName?: string;
+  }) => Promise<string>;
   onBackToSite: () => void;
   onSignOut: () => void;
   onConnectGoogle: () => Promise<void>;
-  onSeedSampleData?: () => Promise<void>;
-  onCreateBooking: (
-    booking: Omit<JobBooking, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
-  ) => Promise<void>;
-  onUpdateBookingStatus: (bookingId: string, status: BookingStatus) => Promise<void>;
-  onAdjustQuote: (
-    bookingId: string,
-    specAddOn: number,
-    totalAmount: number,
-    note: string
-  ) => Promise<void>;
-  onDeleteBooking: (bookingId: string) => Promise<void>;
-  onSaveEngine: (config: Omit<BookingEngineConfig, 'ownerId' | 'updatedAt'>) => Promise<void>;
-  onOpenGateway: (planId: PlanId, initialAddons?: AddonId[], initialMaintenance?: boolean) => void;
+  onOpenGateway: (
+    planId: PlanId,
+    initialAddons?: AddonId[],
+    initialMaintenance?: boolean
+  ) => void;
   onToggleSubscriptionStatus: (status: 'active' | 'canceled') => Promise<void>;
   onToggleMaintenance: (enabled: boolean) => Promise<void>;
 }
-
-const BOOKING_STATUS_LABELS: Record<BookingStatus, { label: string; color: string }> = {
-  pending_quote: { label: 'Pending Quote', color: 'text-amber-700' },
-  quote_sent: { label: 'Quote Sent (2-Way)', color: 'text-blue-700' },
-  confirmed: { label: 'Confirmed', color: 'text-emerald-700' },
-  in_progress: { label: 'In Progress', color: 'text-sky-700' },
-  completed: { label: 'Completed', color: 'text-slate-600' },
-  declined: { label: 'Declined', color: 'text-red-600' },
-};
 
 export function Dashboard({
   user,
   activeTab,
   onChangeTab,
-  engine,
-  bookings,
+  businessName,
   subscription,
   invoices,
+  deliverables,
   referralCode,
   referrals,
   coupons,
   onRedeemCoupon,
   onRefreshRewards,
+  onRefreshDeliverables,
+  onUpdateProfileAndPhone,
   onBackToSite,
   onSignOut,
   onConnectGoogle,
-  onSeedSampleData,
-  onCreateBooking,
-  onUpdateBookingStatus,
-  onAdjustQuote,
-  onDeleteBooking,
-  onSaveEngine,
   onOpenGateway,
   onToggleSubscriptionStatus,
   onToggleMaintenance,
 }: DashboardProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [bookingSearch, setBookingSearch] = useState('');
-  const [bookingFilter, setBookingFilter] = useState<'all' | BookingStatus>('all');
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Rewards & Referrals State
-  const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
-  const [couponNotes, setCouponNotes] = useState<Record<string, string>>({});
-  const [redeemingCouponId, setRedeemingCouponId] = useState<string | null>(null);
+  // Deliverables filter & lightbox preview
+  const [categoryFilter, setCategoryFilter] = useState<DeliverableCategory | 'all'>('all');
+  const [previewItem, setPreviewItem] = useState<ClientDeliverable | null>(null);
+  const [refreshingFiles, setRefreshingFiles] = useState(false);
+
+  // Rewards & referral profile state
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [redeemNotes, setRedeemNotes] = useState<Record<string, string>>({});
+  const [redeemingId, setRedeemingId] = useState<string | null>(null);
   const [refreshingRewards, setRefreshingRewards] = useState(false);
-  const [rewardsError, setRewardsError] = useState<string | null>(null);
+  const [profileNameInput, setProfileNameInput] = useState(user.displayName || '');
+  const [profilePhoneInput, setProfilePhoneInput] = useState(user.phoneNumber || '');
+  const [savingProfile, setSavingProfile] = useState(false);
 
-  // New Job Modal State
-  const [newJobOpen, setNewJobOpen] = useState(false);
-  const [jobCustomer, setJobCustomer] = useState('');
-  const [jobPhone, setJobPhone] = useState('');
-  const [jobVehicle, setJobVehicle] = useState('');
-  const [jobTier, setJobTier] = useState<'basic' | 'full'>('full');
-  const [jobAddOn, setJobAddOn] = useState(0);
-  const [jobMiles, setJobMiles] = useState(6);
-  const [jobSlot, setJobSlot] = useState('9:00 AM – 10:00 AM');
-  const [jobDate, setJobDate] = useState('2026-12-16');
-  const [jobFormError, setJobFormError] = useState<string | null>(null);
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4500);
+  };
 
-  // 2-Way Quote Adjustment Modal State
-  const [adjustingJob, setAdjustingJob] = useState<JobBooking | null>(null);
-  const [adjustAddOn, setAdjustAddOn] = useState(0);
-  const [adjustNote, setAdjustNote] = useState('');
-
-  // Engine Config Editor State
-  const [engineDraft, setEngineDraft] = useState({
-    businessName: engine.businessName,
-    trade: engine.trade,
-    baseCity: engine.baseCity,
-    freeMiles: engine.freeMiles,
-    ratePerMile: engine.ratePerMile,
-    maxMiles: engine.maxMiles,
-    basicName: engine.basicName,
-    basicPrice: engine.basicPrice,
-    fullName: engine.fullName,
-    fullPrice: engine.fullPrice,
-  });
-  const [savingEngine, setSavingEngine] = useState(false);
-
-  useEffect(() => {
-    setEngineDraft({
-      businessName: engine.businessName,
-      trade: engine.trade,
-      baseCity: engine.baseCity,
-      freeMiles: engine.freeMiles,
-      ratePerMile: engine.ratePerMile,
-      maxMiles: engine.maxMiles,
-      basicName: engine.basicName,
-      basicPrice: engine.basicPrice,
-      fullName: engine.fullName,
-      fullPrice: engine.fullPrice,
-    });
-  }, [
-    engine.businessName,
-    engine.trade,
-    engine.baseCity,
-    engine.freeMiles,
-    engine.ratePerMile,
-    engine.maxMiles,
-    engine.basicName,
-    engine.basicPrice,
-    engine.fullName,
-    engine.fullPrice,
-  ]);
-
-  const metrics = useMemo(
-    () => computeDashboardMetrics(bookings, subscription),
-    [bookings, subscription]
-  );
-
+  const contract = useMemo(() => computeContractProgress(subscription), [subscription]);
   const rewardsSummary = useMemo(
     () => computeRewardsSummary(referrals, coupons),
     [referrals, coupons]
   );
+  const redemptionMode = useMemo(() => determineRedemptionMode(subscription), [subscription]);
 
-  const currentRedemptionMode = useMemo(
-    () => determineRedemptionMode(subscription),
-    [subscription]
+  const activeAddons: AddonId[] = useMemo(
+    () => subscription?.selectedAddons || [],
+    [subscription?.selectedAddons]
   );
 
-  const filteredBookings = useMemo(() => {
-    const q = bookingSearch.trim().toLowerCase();
-    return bookings.filter((b) => {
-      if (bookingFilter !== 'all' && b.status !== bookingFilter) return false;
-      if (!q) return true;
-      return (
-        b.customerName.toLowerCase().includes(q) ||
-        b.vehicleOrJob.toLowerCase().includes(q) ||
-        b.packageName.toLowerCase().includes(q) ||
-        b.timeSlot.toLowerCase().includes(q)
-      );
-    });
-  }, [bookings, bookingFilter, bookingSearch]);
+  const filteredDeliverables = useMemo(() => {
+    if (categoryFilter === 'all') return deliverables;
+    return deliverables.filter((item) => item.category === categoryFilter);
+  }, [deliverables, categoryFilter]);
 
-  const newJobBasePrice = jobTier === 'basic' ? engine.basicPrice : engine.fullPrice;
-  const newJobQuote = calculateQuoteBreakdown({
-    basePrice: newJobBasePrice,
-    specAddOn: Number(jobAddOn) || 0,
-    miles: Number(jobMiles) || 0,
-    freeMiles: engine.freeMiles,
-    ratePerMile: engine.ratePerMile,
-  });
+  const previewCalculatedCode = useMemo(
+    () =>
+      generateClientReferralCode(
+        profileNameInput || user.displayName || 'Client',
+        profilePhoneInput,
+        user.uid
+      ),
+    [profileNameInput, profilePhoneInput, user.displayName, user.uid]
+  );
 
-  const showNotice = (msg: string) => {
-    setStatusNotice(msg);
-    setTimeout(() => setStatusNotice((cur) => (cur === msg ? null : cur)), 4500);
-  };
+  const referralShareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/#pricing?ref=${encodeURIComponent(referralCode)}`
+      : `https://aubaindesign.com/#pricing?ref=${encodeURIComponent(referralCode)}`;
 
-  const handleCreateJobSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setJobFormError(null);
-    if (jobCustomer.trim().length < 2) {
-      setJobFormError('Enter the customer name.');
-      return;
-    }
-    if (jobPhone.trim().length < 3) {
-      setJobFormError('Enter a customer phone number.');
-      return;
-    }
-    if (jobVehicle.trim().length < 2) {
-      setJobFormError('Enter the vehicle or property description.');
-      return;
-    }
-
-    await onCreateBooking({
-      customerName: jobCustomer.trim(),
-      customerPhone: jobPhone.trim(),
-      vehicleOrJob: jobVehicle.trim(),
-      packageName: jobTier === 'basic' ? engine.basicName : engine.fullName,
-      basePrice: newJobBasePrice,
-      specAddOn: Number(jobAddOn) || 0,
-      miles: Number(jobMiles) || 0,
-      travelFee: newJobQuote.travelFee,
-      totalAmount: newJobQuote.total,
-      timeSlot: jobSlot,
-      scheduledDate: jobDate,
-      status: 'confirmed',
-    });
-
-    setNewJobOpen(false);
-    setJobCustomer('');
-    setJobPhone('');
-    setJobVehicle('');
-    setJobAddOn(0);
-    setJobMiles(6);
-    showNotice(
-      `Locked ${jobSlot} job for ${jobCustomer.trim()} at ${formatCurrency(newJobQuote.total)}.`
-    );
-  };
-
-  const handleSaveAdjustment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adjustingJob) return;
-    const nextAddOn = Math.max(0, Number(adjustAddOn) || 0);
-    const nextTotal =
-      Math.round((adjustingJob.basePrice + nextAddOn + adjustingJob.travelFee) * 100) / 100;
-    await onAdjustQuote(
-      adjustingJob.id,
-      nextAddOn,
-      nextTotal,
-      adjustNote.trim() || 'Updated quote sent for 1-tap customer approval.'
-    );
-    showNotice(
-      `2-way quote update sent to ${adjustingJob.customerName} (${formatCurrency(nextTotal)}).`
-    );
-    setAdjustingJob(null);
-  };
-
-  const handleSaveEngineConfig = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingEngine(true);
+  const handleCopyText = async (text: string, type: 'code' | 'link') => {
     try {
-      await onSaveEngine({
-        businessName: engineDraft.businessName.trim() || engine.businessName,
-        trade: engineDraft.trade as TradeKey,
-        baseCity: engineDraft.baseCity.trim() || engine.baseCity,
-        freeMiles: Math.max(0, Number(engineDraft.freeMiles) || 0),
-        ratePerMile: Math.max(0, Number(engineDraft.ratePerMile) || 0),
-        maxMiles: Math.max(5, Number(engineDraft.maxMiles) || 25),
-        basicName: engineDraft.basicName.trim() || engine.basicName,
-        basicPrice: Math.max(1, Number(engineDraft.basicPrice) || 79),
-        fullName: engineDraft.fullName.trim() || engine.fullName,
-        fullPrice: Math.max(1, Number(engineDraft.fullPrice) || 115),
-      });
-      showNotice(
-        'Booking engine pricing and travel-radius rules saved and synced to the live simulator.'
-      );
-    } finally {
-      setSavingEngine(false);
-    }
-  };
-
-  const handleDownloadInvoice = (inv: InvoiceRecord) => {
-    const content = [
-      'AUBAIN DESIGN AND DIGITAL (ADD) — PAYMENT RECEIPT',
-      '=================================================',
-      `Invoice ID:   ${inv.id}`,
-      `Date:         ${inv.createdAt}`,
-      `Plan:         ${inv.planName}`,
-      `Description:  ${inv.description}`,
-      `Amount Paid:  ${formatCurrency(inv.amount)}`,
-      `Payment Card: **** **** **** ${inv.cardLast4}`,
-      `Status:       ${inv.status.toUpperCase()}`,
-      `Gateway Mode: ${inv.gatewayMode.toUpperCase()}`,
-    ].join('\n');
-
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${inv.id}-receipt.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleCopyReferral = async (type: 'code' | 'link') => {
-    const shareUrl =
-      typeof window !== 'undefined'
-        ? `${window.location.origin}/#pricing?ref=${encodeURIComponent(referralCode)}`
-        : `/#pricing?ref=${encodeURIComponent(referralCode)}`;
-    const value = type === 'code' ? referralCode : shareUrl;
-    try {
-      await navigator.clipboard.writeText(value);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      if (type === 'code') {
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 2200);
+        showToast(`Copied referral code ${text} to clipboard.`);
+      } else {
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2200);
+        showToast('Copied your personal referral quote link.');
+      }
     } catch {
-      // Clipboard API may be unavailable in restricted contexts; still provide feedback
+      showToast(`Your referral code is ${referralCode}`);
     }
-    setCopiedType(type);
-    showNotice(
-      type === 'code'
-        ? `Copied your referral code (${referralCode}) to clipboard.`
-        : `Copied your personal referral link to clipboard.`
-    );
-    setTimeout(() => setCopiedType((cur) => (cur === type ? null : cur)), 2500);
   };
 
-  const handleRedeemCouponClick = async (coupon: MaintenanceCoupon) => {
-    setRewardsError(null);
-    setRedeemingCouponId(coupon.id);
+  const handleSaveProfileCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileNameInput.trim()) {
+      showToast('Enter your full name (first and last name) to generate your code.');
+      return;
+    }
+    setSavingProfile(true);
     try {
-      const redeemed = await onRedeemCoupon(coupon.id, couponNotes[coupon.id] || '');
-      const modeText =
-        redeemed.redemptionMode === 'subscription_month_credit'
-          ? 'applied as 1 free month credit on your maintenance subscription'
-          : 'activated as a One-Time 30-Day Standalone Maintenance Pass (no subscription required)';
-      showNotice(`Coupon ${redeemed.code} redeemed — ${modeText}!`);
+      const updatedCode = await onUpdateProfileAndPhone({
+        displayName: profileNameInput.trim(),
+        phoneNumber: profilePhoneInput.trim(),
+        businessName,
+      });
+      showToast(`Account updated! Your personal referral code is now ${updatedCode}.`);
     } catch (err) {
-      setRewardsError(
-        err instanceof Error ? err.message : 'Unable to redeem coupon right now. Please try again.'
-      );
+      showToast(err instanceof Error ? err.message : 'Unable to update your profile.');
     } finally {
-      setRedeemingCouponId(null);
+      setSavingProfile(false);
+    }
+  };
+
+  const handleRedeemClick = async (couponId: string) => {
+    setRedeemingId(couponId);
+    try {
+      const note = redeemNotes[couponId] || '';
+      const redeemed = await onRedeemCoupon(couponId, note);
+      if (redeemed.redemptionMode === 'subscription_month_credit') {
+        showToast(
+          `Coupon ${redeemed.code} applied! Your next month of Website Maintenance is FREE (active through ${redeemed.validUntil}).`
+        );
+      } else {
+        showToast(
+          `One-time Free Maintenance Pass activated (${redeemed.code})! Valid through ${redeemed.validUntil} — no subscription required.`
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not redeem maintenance coupon.');
+    } finally {
+      setRedeemingId(null);
+    }
+  };
+
+  const handleRefreshFilesClick = async () => {
+    setRefreshingFiles(true);
+    try {
+      await onRefreshDeliverables();
+      showToast('Checked for new files uploaded by the ADD team.');
+    } finally {
+      setRefreshingFiles(false);
+    }
+  };
+
+  const handleRefreshRewardsClick = async () => {
+    setRefreshingRewards(true);
+    try {
+      await onRefreshRewards();
+      showToast('Synced your latest referral status and maintenance coupons.');
+    } finally {
+      setRefreshingRewards(false);
     }
   };
 
@@ -386,33 +256,47 @@ export function Dashboard({
     icon: typeof LayoutDashboard;
     count?: number;
   }[] = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'bookings', label: 'Bookings & Calendar', icon: CalendarClock, count: bookings.length },
-    { id: 'engine', label: 'Booking Engine', icon: Sliders },
-    { id: 'billing', label: 'Subscription & Billing', icon: CreditCard },
+    { id: 'overview', label: 'Contract & Overview', icon: LayoutDashboard },
+    { id: 'billing', label: 'Contract & Billing', icon: CreditCard },
+    {
+      id: 'addons',
+      label: 'My Add-Ons',
+      icon: PackagePlus,
+      count: activeAddons.length > 0 ? activeAddons.length : undefined,
+    },
+    {
+      id: 'deliverables',
+      label: 'My Files & Products',
+      icon: FolderDown,
+      count: deliverables.length > 0 ? deliverables.length : undefined,
+    },
     {
       id: 'rewards',
       label: 'Rewards & Referrals',
       icon: Gift,
-      count: rewardsSummary.availableCoupons,
+      count: rewardsSummary.availableCoupons > 0 ? rewardsSummary.availableCoupons : undefined,
     },
   ];
 
-  const activeTabLabel = navItems.find((item) => item.id === activeTab)?.label || 'Overview';
+  const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label || 'Contract & Overview';
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] text-[#070B14] flex overflow-x-hidden">
+    <div
+      data-testid="client-account-portal"
+      className="min-h-screen bg-[#F4F7FB] text-[#070B14] flex overflow-x-hidden"
+    >
+      {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
           aria-hidden="true"
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
         />
       )}
 
       {/* Dark Obsidian Sidebar */}
       <aside
-        aria-label="Dashboard Navigation"
+        aria-label="Client Account Navigation"
         className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#070B14] text-white border-r border-[#1E293B] flex flex-col justify-between transition-transform lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
@@ -428,17 +312,21 @@ export function Dashboard({
                 src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
                 alt="Aubain Design and Digital gaming emblem logo"
                 referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/50 bg-[#070B14] shrink-0"
+                className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/40 bg-[#070B14] shrink-0"
               />
-              <span className="font-display font-extrabold text-[15px] tracking-tight text-white leading-tight">
-                Aubain Design
-                <span className="block text-[#38BDF8]">and Digital</span>
+              <span className="min-w-0">
+                <span className="font-display font-extrabold text-[15px] tracking-tight text-white block leading-tight truncate">
+                  Aubain Design &amp; Digital
+                </span>
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#38BDF8] block mt-0.5">
+                  Client Account
+                </span>
               </span>
             </button>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              aria-label="Close sidebar"
+              aria-label="Close navigation menu"
               className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white shrink-0"
             >
               <X className="w-5 h-5" />
@@ -452,13 +340,14 @@ export function Dashboard({
                 <button
                   key={id}
                   type="button"
+                  data-testid={`dashboard-nav-${id}`}
                   onClick={() => {
                     onChangeTab(id);
                     setSidebarOpen(false);
                   }}
                   className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                     active
-                      ? 'bg-[#2563EB] text-white font-semibold'
+                      ? 'bg-[#2563EB] text-white font-semibold shadow-sm'
                       : 'text-slate-300 hover:bg-[#0F172A] hover:text-white'
                   }`}
                 >
@@ -468,8 +357,8 @@ export function Dashboard({
                   </span>
                   {typeof count === 'number' && (
                     <span
-                      className={`font-mono tabular-nums text-xs ${
-                        active ? 'text-white/90' : 'text-slate-400'
+                      className={`font-mono tabular-nums text-xs px-1.5 py-0.5 rounded ${
+                        active ? 'bg-white/20 text-white' : 'bg-[#0F172A] text-[#38BDF8]'
                       }`}
                     >
                       {count}
@@ -483,19 +372,19 @@ export function Dashboard({
 
         {/* Account Footer */}
         <div className="p-4 border-t border-[#1E293B] space-y-3">
-          <div className="text-xs space-y-0.5">
-            <p className="font-semibold text-white truncate">{user.displayName}</p>
-            <p className="text-slate-400 truncate">{user.email}</p>
-            <p className="text-[#10B981] font-mono">
-              {user.isDemo ? 'Interactive Client Demo' : 'Client Account'}
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-white truncate">{businessName}</p>
+            <p className="text-[11px] text-slate-400 truncate">
+              {user.displayName} · <span className="font-mono text-[#38BDF8]">{referralCode}</span>
             </p>
+            <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
           </div>
 
           {user.isDemo && (
             <button
               type="button"
               onClick={onConnectGoogle}
-              className="w-full py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs transition-colors"
+              className="w-full py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white transition-colors"
             >
               Sign In with Google to Save
             </button>
@@ -508,16 +397,15 @@ export function Dashboard({
               className="flex-1 py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Website</span>
+              <span>Site</span>
             </button>
             <button
               type="button"
               onClick={onSignOut}
-              aria-label="Sign out"
-              className="py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-red-950/60 border border-[#1E293B] hover:border-red-500/40 text-xs font-medium text-slate-300 hover:text-red-300 inline-flex items-center gap-1.5"
+              className="py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-red-950/60 border border-[#1E293B] text-xs font-medium text-slate-200 hover:text-red-300 inline-flex items-center gap-1.5"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Exit</span>
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
@@ -525,51 +413,56 @@ export function Dashboard({
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Contextual Dashboard Top Bar */}
+        {/* Top Bar */}
         <header className="h-16 px-4 sm:px-6 lg:px-8 border-b border-[#DCE4F0] bg-white sticky top-0 z-30 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              aria-label="Open dashboard menu"
+              aria-label="Open navigation menu"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-[#F4F7FB] border border-[#DCE4F0] text-[#070B14]"
+              className="lg:hidden p-2 rounded-lg bg-[#F4F7FB] border border-[#DCE4F0] text-slate-700"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-[#64748B] hidden sm:inline">{engine.businessName}</span>
-              <span className="text-[#CBD5E1] hidden sm:inline">/</span>
-              <h1 className="font-display font-extrabold text-[#070B14] truncate">{activeTabLabel}</h1>
+              <span className="text-slate-400 hidden sm:inline">My Account</span>
+              <span className="text-slate-300 hidden sm:inline">/</span>
+              <h1 className="font-display font-extrabold text-[#070B14] truncate">
+                {activeNavLabel}
+              </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {activeTab !== 'billing' && (
-              <button
-                type="button"
-                onClick={() => setNewJobOpen(true)}
-                className="px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm whitespace-nowrap inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Booking</span>
-              </button>
-            )}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F4F7FB] border border-[#DCE4F0] text-xs font-semibold text-slate-700">
+              <Gift className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Code:</span>
+              <span className="font-mono font-bold text-[#070B14]">{referralCode}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeTab('addons')}
+              className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shadow-sm"
+            >
+              <PackagePlus className="w-4 h-4" />
+              <span>Add-Ons &amp; Upgrades</span>
+            </button>
           </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
-          {statusNotice && (
+          {toast && (
             <div
               role="status"
-              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center justify-between gap-3"
+              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between gap-3"
             >
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
-                <span>{statusNotice}</span>
+              <div className="flex items-center gap-2 font-medium">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{toast}</span>
               </div>
               <button
                 type="button"
-                onClick={() => setStatusNotice(null)}
+                onClick={() => setToast(null)}
                 aria-label="Dismiss notification"
                 className="text-emerald-700 hover:text-emerald-950"
               >
@@ -578,1050 +471,591 @@ export function Dashboard({
             </div>
           )}
 
-          {/* TAB 1: OVERVIEW */}
+          {/* TAB 1: CONTRACT & OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
-              {/* 4-Column Tabular KPI Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Booked Revenue</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
-                    {formatCurrency(metrics.bookedRevenue)}
-                  </p>
-                  <p className="text-xs text-[#059669] mt-1 font-mono tabular-nums font-medium">
-                    Avg quote {formatCurrency(metrics.avgQuoteValue)}
-                  </p>
-                </div>
+              {/* Contract & Time Remaining Hero Card */}
+              <div
+                data-testid="contract-countdown-card"
+                className="rounded-2xl bg-[#070B14] text-white border border-[#1E293B] overflow-hidden shadow-sm"
+              >
+                <div className="p-6 sm:p-7 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#38BDF8] flex items-center gap-1.5">
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>
+                          {subscription?.planId === 'outright_build'
+                            ? 'Website Ownership & Maintenance Status'
+                            : 'Active 12-Month Contract Term'}
+                        </span>
+                      </p>
+                      <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
+                        {subscription ? subscription.planName : 'No Active ADD Plan Yet'}
+                      </h2>
+                      <p className="text-sm text-slate-300">
+                        Account for <strong className="text-white">{businessName}</strong> ·{' '}
+                        {contract.postContractSummary}
+                      </p>
+                    </div>
 
-                <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Locked Time Blocks</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
-                    {metrics.lockedSlotsCount}
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-1 font-mono tabular-nums">
-                    {metrics.pendingQuotesCount} awaiting 2-way approval
-                  </p>
-                </div>
-
-                <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Completed Jobs</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
-                    {metrics.completedJobsCount}
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-1 font-mono tabular-nums">
-                    {metrics.totalBookings} total customer bookings
-                  </p>
-                </div>
-
-                <div className="card-light rounded-xl p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Active Plan &amp; Care</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
-                    {subscription && subscription.status === 'active'
-                      ? `${formatCurrency(subscription.monthlyAmount)}/mo`
-                      : 'No Plan'}
-                  </p>
-                  <p className="text-xs text-[#2563EB] mt-1 truncate font-medium">
-                    {subscription
-                      ? `${subscription.planName}${
-                          subscription.planId === 'growth_plan' ? ' (12-Mo Contract)' : ''
-                        } · ${
-                          subscription.maintenanceStatus === 'canceled'
-                            ? 'Maintenance Off'
-                            : subscription.planId === 'growth_plan'
-                            ? 'Care Included'
-                            : 'Care Active'
-                        }`
-                      : 'Activate in Billing'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Referral Rewards Quick Callout */}
-              <div className="rounded-xl bg-[#070B14] text-white border border-[#1E293B] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#2563EB]/20 border border-[#38BDF8]/30 flex items-center justify-center shrink-0">
-                    <Gift className="w-5 h-5 text-[#38BDF8]" />
+                    <div className="sm:text-right shrink-0">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold ${
+                          subscription?.status === 'active'
+                            ? 'bg-emerald-500/15 border border-emerald-400/30 text-emerald-300'
+                            : 'bg-amber-500/15 border border-amber-400/30 text-amber-300'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {subscription?.status === 'active'
+                            ? 'Contract Active'
+                            : subscription?.status === 'canceled'
+                            ? 'Canceled'
+                            : 'Setup Pending'}
+                        </span>
+                      </span>
+                      <p
+                        data-testid="contract-remaining-summary"
+                        className="font-display font-extrabold text-xl sm:text-2xl text-[#38BDF8] mt-2"
+                      >
+                        {contract.remainingSummary}
+                      </p>
+                    </div>
                   </div>
-                  <div className="space-y-0.5">
-                    <p className="font-display font-bold text-sm sm:text-base text-white">
-                      Referral Rewards · Your Code:{' '}
-                      <span className="font-mono text-[#38BDF8]">{referralCode}</span>
-                    </p>
-                    <p className="text-xs text-slate-300">
-                      Earn 1 free month of maintenance for every referred business whose site build
-                      is accepted. You have{' '}
-                      <strong className="text-[#10B981] font-mono">
-                        {rewardsSummary.availableCoupons} available free-month{' '}
-                        {rewardsSummary.availableCoupons === 1 ? 'coupon' : 'coupons'}
-                      </strong>{' '}
-                      redeemable anytime—subscribed or not.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onChangeTab('rewards')}
-                  className="px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
-                >
-                  Open Rewards Wallet
-                </button>
-              </div>
 
-              {/* Empty Starter CTA for brand new cloud accounts */}
-              {!user.isDemo && bookings.length === 0 && onSeedSampleData && (
-                <div className="card-featured-light rounded-xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div>
-                    <h2 className="font-display font-bold text-base text-[#070B14]">
-                      Your Private Client Account is Ready
-                    </h2>
-                    <p className="text-sm text-[#475569] mt-1">
-                      Load 3 realistic sample customer bookings and default pricing rules into your
-                      private workspace to test scheduling and quoting workflows immediately.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onSeedSampleData();
-                      showNotice(
-                        'Starter customer bookings and booking engine defaults loaded into your account.'
-                      );
-                    }}
-                    className="px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm whitespace-nowrap shrink-0"
-                  >
-                    Load Starter Data
-                  </button>
-                </div>
-              )}
+                  {contract.hasContract && (
+                    <div className="space-y-2.5 pt-2 border-t border-white/10">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                        <span>
+                          Started: <strong className="text-white font-mono">{contract.startDateLabel}</strong>
+                        </span>
+                        <span className="font-mono font-bold text-[#38BDF8]">
+                          Month {contract.monthsElapsed} of {contract.totalMonths} ({contract.percentComplete}% complete)
+                        </span>
+                        <span>
+                          Contract Ends:{' '}
+                          <strong className="text-white font-mono">{contract.endDateLabel}</strong>
+                        </span>
+                      </div>
+                      <div className="h-3 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#38BDF8] transition-all"
+                          style={{ width: `${contract.percentComplete}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
-              {/* Two-Column Overview Summary */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-7 card-light rounded-xl overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
-                    <h2 className="font-display font-bold text-base text-[#070B14]">
-                      Upcoming Customer Bookings
-                    </h2>
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     <button
                       type="button"
-                      onClick={() => onChangeTab('bookings')}
-                      className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8]"
+                      onClick={() => onChangeTab('billing')}
+                      className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors"
                     >
-                      Manage All Jobs
+                      Manage Contract &amp; Billing
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeTab('deliverables')}
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs transition-colors"
+                    >
+                      Open My Files &amp; Products ({deliverables.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeTab('rewards')}
+                      className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 font-bold text-xs transition-colors"
+                    >
+                      Rewards Code: {referralCode}
                     </button>
                   </div>
-                  {bookings.length === 0 ? (
-                    <div className="p-8 text-center space-y-3">
-                      <p className="text-sm text-[#64748B]">No jobs scheduled yet.</p>
-                      <button
-                        type="button"
-                        onClick={() => setNewJobOpen(true)}
-                        className="px-4 py-2 rounded-lg bg-[#2563EB] text-white font-semibold text-xs"
-                      >
-                        Log First Booking
-                      </button>
+                </div>
+              </div>
+
+              {/* 4 Account-Only KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Time Left on Contract</p>
+                  <p className="font-display font-extrabold text-xl text-[#070B14] mt-1.5">
+                    {contract.hasContract
+                      ? contract.isComplete
+                        ? 'Complete'
+                        : `${contract.monthsRemaining} mo (${contract.daysRemaining}d)`
+                      : 'No Lock-In'}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {contract.hasContract
+                      ? `Ends ${contract.endDateLabel}`
+                      : 'Owned outright · cancel maint. anytime'}
+                  </p>
+                </div>
+
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Current Monthly Rate</p>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1.5">
+                    {subscription ? `${formatCurrency(subscription.monthlyAmount)}/mo` : '$0.00/mo'}
+                  </p>
+                  <p className="text-xs text-emerald-700 font-medium mt-1">
+                    {subscription ? `Next bill: ${subscription.nextBillingDate}` : 'No active billing'}
+                  </p>
+                </div>
+
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Add-Ons &amp; Uploaded Files</p>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#2563EB] mt-1.5">
+                    {activeAddons.length} / {deliverables.length}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {activeAddons.length} active add-ons · {deliverables.length} files ready
+                  </p>
+                </div>
+
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Free Maintenance Coupons</p>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-emerald-700 mt-1.5">
+                    {rewardsSummary.availableCoupons}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Personal code: <strong className="font-mono text-[#070B14]">{referralCode}</strong>
+                  </p>
+                </div>
+              </div>
+
+              {/* Lower Grid: Latest Owner-Uploaded Products + Active Add-Ons & Referral Card */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Latest Uploaded Files from ADD */}
+                <div className="lg:col-span-7 card-light rounded-2xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display font-bold text-base text-[#070B14]">
+                        Latest Files &amp; Products Uploaded for You
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Business cards, QR codes, logos, and bundles delivered by ADD
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onChangeTab('deliverables')}
+                      className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] shrink-0"
+                    >
+                      View All ({deliverables.length})
+                    </button>
+                  </div>
+
+                  {deliverables.length === 0 ? (
+                    <div className="p-8 text-center space-y-2">
+                      <FolderDown className="w-8 h-8 text-slate-300 mx-auto" />
+                      <p className="text-sm font-semibold text-slate-700">
+                        No uploaded products yet
+                      </p>
+                      <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                        As soon as Aubain Design and Digital finishes your business cards, QR codes,
+                        or social bundle, they will appear right here for download.
+                      </p>
                     </div>
                   ) : (
                     <div className="divide-y divide-[#DCE4F0]">
-                      {bookings.slice(0, 4).map((job) => (
+                      {deliverables.slice(0, 4).map((item) => (
                         <div
-                          key={job.id}
-                          className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-[#F4F7FB]"
+                          key={item.id}
+                          className="p-4 flex items-center justify-between gap-4 hover:bg-[#F4F7FB]"
                         >
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#070B14] truncate">
-                              {job.customerName} ·{' '}
-                              <span className="font-normal text-[#475569]">{job.packageName}</span>
-                            </p>
-                            <p className="text-xs text-[#64748B] truncate mt-0.5">
-                              {job.scheduledDate} · {job.timeSlot} · {job.miles} mi ·{' '}
-                              {job.vehicleOrJob}
-                            </p>
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            {isPreviewableImageMime(item.mimeType, item.fileName) ? (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewItem(item)}
+                                className="w-14 h-10 rounded-lg border border-[#DCE4F0] bg-[#070B14] overflow-hidden shrink-0 hover:ring-2 hover:ring-[#2563EB]"
+                                aria-label={`Preview ${item.title}`}
+                              >
+                                <img
+                                  src={item.fileUrl}
+                                  alt={item.title}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ) : (
+                              <div className="w-14 h-10 rounded-lg border border-[#DCE4F0] bg-slate-100 flex items-center justify-center shrink-0">
+                                <FileText className="w-5 h-5 text-slate-500" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#070B14] truncate">
+                                {item.title}
+                              </p>
+                              <p className="text-xs text-slate-500 truncate mt-0.5">
+                                {DELIVERABLE_CATEGORY_MAP[item.category]?.shortLabel || 'Product'} ·{' '}
+                                {formatFileSize(item.fileSizeBytes)} · {item.createdAt}
+                              </p>
+                            </div>
                           </div>
-                          <div className="text-right shrink-0">
-                            <p className="font-mono tabular-nums text-sm font-bold text-[#070B14]">
-                              {formatCurrency(job.totalAmount)}
-                            </p>
-                            <p
-                              className={`text-xs font-semibold ${BOOKING_STATUS_LABELS[job.status].color}`}
-                            >
-                              {BOOKING_STATUS_LABELS[job.status].label}
-                            </p>
-                          </div>
+
+                          <a
+                            href={`${item.fileUrl}?download=1&name=${encodeURIComponent(item.fileName)}`}
+                            download={item.fileName}
+                            className="px-3 py-1.5 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </a>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
 
-                {/* Client-Only Booking Engine & Service Menu Card */}
-                <div className="lg:col-span-5 card-light rounded-xl overflow-hidden flex flex-col justify-between">
-                  <div>
-                    <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
-                      <h2 className="font-display font-bold text-base text-[#070B14]">
-                        My Booking Engine &amp; Service Menu
-                      </h2>
+                {/* Right Column: Active Add-Ons + Referral Code Quick Card */}
+                <div className="lg:col-span-5 space-y-5">
+                  <div className="card-light rounded-2xl p-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display font-bold text-base text-[#070B14]">
+                        Your Active Add-Ons
+                      </h3>
                       <button
                         type="button"
-                        onClick={() => onChangeTab('engine')}
+                        onClick={() => onChangeTab('addons')}
                         className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8]"
                       >
-                        Edit Engine
+                        Browse All
                       </button>
                     </div>
-                    <div className="p-5 space-y-3.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="text-[#64748B]">Business Profile</span>
-                        <span className="font-semibold text-[#070B14] truncate">
-                          {engine.businessName} · {engine.baseCity}
+
+                    {activeAddons.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No add-ons purchased yet. Add business cards, QR kits, or a 3D logo anytime
+                        at 25% OFF with code <span className="font-mono font-bold">{LAUNCH_PROMO_CODE}</span>.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {activeAddons.map((id) => {
+                          const addon = PACKAGE_ADDONS_MAP[id];
+                          if (!addon) return null;
+                          return (
+                            <div
+                              key={id}
+                              className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-[#070B14] truncate">
+                                  {addon.name}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {addon.deliverable}
+                                </p>
+                              </div>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold shrink-0">
+                                Active
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="card-light rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display font-bold text-base text-[#070B14] flex items-center gap-1.5">
+                        <Gift className="w-4 h-4 text-[#2563EB]" />
+                        <span>Referral Rewards Code</span>
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => onChangeTab('rewards')}
+                        className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8]"
+                      >
+                        Redeem ({rewardsSummary.availableCoupons})
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Share your personal code (First &amp; Last initials + last 4 digits of your
+                      sign-up number). Earn <strong>1 Free Month of Maintenance</strong> for every
+                      accepted referral build.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#070B14] text-[#38BDF8] font-mono font-extrabold text-base tracking-wider text-center">
+                        {referralCode}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(referralCode, 'code')}
+                        className="px-3.5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                        <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: CONTRACT & BILLING */}
+          {activeTab === 'billing' && (
+            <div className="space-y-6">
+              {/* Active Contract & Payment Method Card */}
+              <div className="card-featured-light rounded-2xl overflow-hidden">
+                <div className="px-6 py-3 bg-[#070B14] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold uppercase tracking-wider text-[#38BDF8]">
+                    Contract Term &amp; Plan Billing
+                  </span>
+                  <span className="font-mono text-amber-300 font-semibold">
+                    First {FOUNDING_CLIENT_LIMIT} Founding Clients Pricing ({LAUNCH_PROMO_CODE})
+                  </span>
+                </div>
+
+                {subscription ? (
+                  <div className="p-6 space-y-5">
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+                      <div className="space-y-1.5">
+                        <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
+                          {subscription.planName}
+                        </h2>
+                        <p className="text-sm text-slate-600">
+                          Status:{' '}
+                          <span
+                            className={`font-bold ${
+                              subscription.status === 'active'
+                                ? 'text-emerald-700'
+                                : 'text-red-600'
+                            }`}
+                          >
+                            {subscription.status === 'active' ? 'Active' : 'Canceled'}
+                          </span>{' '}
+                          · Next billing:{' '}
+                          <span className="font-mono font-semibold text-[#070B14]">
+                            {subscription.nextBillingDate}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Card on file:{' '}
+                          <span className="font-mono text-[#070B14] font-semibold">
+                            {subscription.cardBrand} •••• {subscription.cardLast4}
+                          </span>{' '}
+                          · Billing email: {subscription.billingEmail}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col sm:items-end gap-3 shrink-0">
+                        <div className="sm:text-right">
+                          <span className="font-display font-extrabold text-3xl font-mono tabular-nums text-[#070B14]">
+                            {formatCurrency(subscription.monthlyAmount)}
+                          </span>
+                          <span className="text-sm text-slate-500">/mo</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenGateway(
+                                subscription.planId === 'growth_plan'
+                                  ? 'outright_build'
+                                  : 'growth_plan',
+                                activeAddons
+                              )
+                            }
+                            className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors"
+                          >
+                            Switch / Upgrade Plan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const next = subscription.status === 'active' ? 'canceled' : 'active';
+                              await onToggleSubscriptionStatus(next);
+                              showToast(
+                                next === 'canceled'
+                                  ? 'Subscription canceled. No future recurring charges will run.'
+                                  : 'Subscription reactivated.'
+                              );
+                            }}
+                            className="px-4 py-2 rounded-xl bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-slate-700 font-bold text-xs transition-colors"
+                          >
+                            {subscription.status === 'active' ? 'Cancel Plan' : 'Resume Plan'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Contract Duration & Countdown Box */}
+                    <div className="p-4 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                          <CalendarClock className="w-4 h-4" />
+                          <span>
+                            {contract.hasContract
+                              ? `${contract.totalMonths}-Month Contract Countdown`
+                              : 'Ownership Status'}
+                          </span>
+                        </span>
+                        <span className="text-sm font-extrabold text-[#070B14]">
+                          {contract.remainingSummary}
                         </span>
                       </div>
 
-                      <div className="space-y-2">
-                        <div className="p-3.5 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB]">
-                              Tier 1 Service
-                            </p>
-                            <p className="text-sm font-semibold text-[#070B14] truncate">
-                              {engine.basicName}
-                            </p>
+                      {contract.hasContract && (
+                        <>
+                          <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#2563EB]"
+                              style={{ width: `${contract.percentComplete}%` }}
+                            />
                           </div>
-                          <span className="font-mono tabular-nums font-bold text-base text-[#070B14] shrink-0">
-                            {formatCurrency(engine.basicPrice)}
-                          </span>
-                        </div>
-
-                        <div className="p-3.5 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB]">
-                              Tier 2 Service
-                            </p>
-                            <p className="text-sm font-semibold text-[#070B14] truncate">
-                              {engine.fullName}
-                            </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                            <div>
+                              <span className="text-slate-500 block">Contract Start Date</span>
+                              <span className="font-mono font-bold text-[#070B14]">
+                                {contract.startDateLabel}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Contract End Date</span>
+                              <span className="font-mono font-bold text-[#070B14]">
+                                {contract.endDateLabel}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Post-Contract Rate</span>
+                              <span className="font-mono font-bold text-emerald-700">
+                                ${POST_CONTRACT_MAINTENANCE_RATE}/mo Maintenance (Cancel Anytime)
+                              </span>
+                            </div>
                           </div>
-                          <span className="font-mono tabular-nums font-bold text-base text-[#070B14] shrink-0">
-                            {formatCurrency(engine.fullPrice)}
-                          </span>
-                        </div>
-                      </div>
+                        </>
+                      )}
                     </div>
-                  </div>
-
-                  <div className="p-4 border-t border-[#DCE4F0] bg-[#F4F7FB] flex items-center justify-between gap-3">
-                    <div className="text-xs">
-                      <span className="text-[#64748B] block">Active Travel Rules</span>
-                      <span className="font-mono font-semibold text-[#070B14]">
-                        {engine.freeMiles} mi free · ${engine.ratePerMile}/mi · {engine.maxMiles} mi
-                        max
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onChangeTab('billing')}
-                      className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] whitespace-nowrap"
-                    >
-                      Plan &amp; Care
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: BOOKINGS & DISPATCH */}
-          {activeTab === 'bookings' && (
-            <div className="space-y-5">
-              {/* Filter & Search Bar */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: 'All Jobs' },
-                      { id: 'quote_sent', label: '2-Way Quotes' },
-                      { id: 'confirmed', label: 'Confirmed' },
-                      { id: 'in_progress', label: 'In Progress' },
-                      { id: 'completed', label: 'Completed' },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setBookingFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                        bookingFilter === f.id
-                          ? 'bg-[#070B14] text-white'
-                          : 'bg-white text-[#475569] border border-[#DCE4F0] hover:text-[#070B14]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative w-full md:w-64">
-                  <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="search"
-                    aria-label="Search bookings"
-                    value={bookingSearch}
-                    onChange={(e) => setBookingSearch(e.target.value)}
-                    placeholder="Search customer or vehicle..."
-                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-white border border-[#CBD5E1] text-xs text-[#070B14] placeholder-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              </div>
-
-              {/* Bookings Data Table */}
-              <div className="card-light rounded-xl overflow-hidden">
-                {filteredBookings.length === 0 ? (
-                  <div className="p-10 text-center space-y-3">
-                    <p className="text-sm text-[#64748B]">No bookings match this filter.</p>
-                    <button
-                      type="button"
-                      onClick={() => setNewJobOpen(true)}
-                      className="px-4 py-2 rounded-lg bg-[#2563EB] text-white font-semibold text-xs"
-                    >
-                      Create Job Booking
-                    </button>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#DCE4F0] text-xs text-[#64748B] bg-[#F4F7FB]">
-                          <th className="py-3 px-4 font-semibold">Customer &amp; Job</th>
-                          <th className="py-3 px-4 font-semibold">Window</th>
-                          <th className="py-3 px-4 font-semibold text-right">Distance / Fee</th>
-                          <th className="py-3 px-4 font-semibold text-right">Total</th>
-                          <th className="py-3 px-4 font-semibold">Status</th>
-                          <th className="py-3 px-4 font-semibold text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#DCE4F0] text-sm">
-                        {filteredBookings.map((job) => {
-                          const isTerminal =
-                            job.status === 'completed' || job.status === 'declined';
-                          return (
-                            <tr key={job.id} className="hover:bg-[#F4F7FB]">
-                              <td className="py-3.5 px-4">
-                                <p className="font-semibold text-[#070B14]">{job.customerName}</p>
-                                <p className="text-xs text-[#64748B] mt-0.5">
-                                  {job.packageName} · {job.vehicleOrJob}
-                                </p>
-                                {job.quoteAdjustmentNote && (
-                                  <p className="text-xs text-blue-700 mt-1">
-                                    Note: {job.quoteAdjustmentNote}
-                                  </p>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-[#475569] whitespace-nowrap">
-                                <div>{job.scheduledDate}</div>
-                                <div className="text-[#070B14] font-semibold">{job.timeSlot}</div>
-                              </td>
-                              <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-right text-[#475569] whitespace-nowrap">
-                                <div>{job.miles} mi</div>
-                                <div className="text-[#2563EB] font-medium">
-                                  +{formatCurrency(job.travelFee)}
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-right text-[#070B14] whitespace-nowrap">
-                                {formatCurrency(job.totalAmount)}
-                              </td>
-                              <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span
-                                  className={`text-xs font-semibold ${BOOKING_STATUS_LABELS[job.status].color}`}
-                                >
-                                  {BOOKING_STATUS_LABELS[job.status].label}
-                                </span>
-                              </td>
-                              <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  {!isTerminal && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setAdjustingJob(job);
-                                          setAdjustAddOn(job.specAddOn);
-                                          setAdjustNote(job.quoteAdjustmentNote || '');
-                                        }}
-                                        className="px-2.5 py-1 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-xs font-medium text-[#070B14]"
-                                      >
-                                        Adjust Quote
-                                      </button>
-                                      {job.status !== 'confirmed' && (
-                                        <button
-                                          type="button"
-                                          onClick={async () => {
-                                            await onUpdateBookingStatus(job.id, 'confirmed');
-                                            showNotice(`Confirmed ${job.customerName}'s job.`);
-                                          }}
-                                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-semibold text-emerald-700"
-                                        >
-                                          Confirm
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={async () => {
-                                          await onUpdateBookingStatus(job.id, 'completed');
-                                          showNotice(`Marked ${job.customerName}'s job completed.`);
-                                        }}
-                                        className="px-2.5 py-1 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-xs font-medium text-white"
-                                      >
-                                        Complete
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    type="button"
-                                    aria-label={`Delete booking for ${job.customerName}`}
-                                    onClick={async () => {
-                                      await onDeleteBooking(job.id);
-                                      showNotice(`Removed booking for ${job.customerName}.`);
-                                    }}
-                                    className="p-1.5 rounded-lg text-[#94A3B8] hover:text-red-600 hover:bg-red-50"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: BOOKING ENGINE SETTINGS */}
-          {activeTab === 'engine' && (
-            <form
-              onSubmit={handleSaveEngineConfig}
-              className="card-light rounded-2xl p-6 sm:p-8 space-y-6"
-            >
-              <div className="border-b border-[#DCE4F0] pb-4">
-                <h2 className="font-display font-bold text-xl text-[#070B14]">
-                  Live Booking Engine &amp; Radius Rules
-                </h2>
-                <p className="text-sm text-[#64748B] mt-1">
-                  Changes saved here immediately power your quoting math and sync directly to the
-                  public website simulator.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                <div>
-                  <label
-                    htmlFor="eng-biz-name"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                  >
-                    Business Name
-                  </label>
-                  <input
-                    id="eng-biz-name"
-                    type="text"
-                    value={engineDraft.businessName}
-                    onChange={(e) =>
-                      setEngineDraft((prev) => ({ ...prev, businessName: e.target.value }))
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="eng-trade"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                  >
-                    Business Type
-                  </label>
-                  <select
-                    id="eng-trade"
-                    value={engineDraft.trade}
-                    onChange={(e) =>
-                      setEngineDraft((prev) => ({
-                        ...prev,
-                        trade: e.target.value as TradeKey,
-                      }))
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  >
-                    {!BUSINESS_TYPE_OPTIONS.includes(engineDraft.trade) && (
-                      <option value={engineDraft.trade}>{engineDraft.trade}</option>
-                    )}
-                    {BUSINESS_TYPE_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="eng-city"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                  >
-                    Home Base City
-                  </label>
-                  <input
-                    id="eng-city"
-                    type="text"
-                    value={engineDraft.baseCity}
-                    onChange={(e) =>
-                      setEngineDraft((prev) => ({ ...prev, baseCity: e.target.value }))
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-4 border-t border-[#DCE4F0]">
-                <div>
-                  <label
-                    htmlFor="eng-free-miles"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                  >
-                    Free Travel Radius (Miles)
-                  </label>
-                  <input
-                    id="eng-free-miles"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={engineDraft.freeMiles}
-                    onChange={(e) =>
-                      setEngineDraft((prev) => ({
-                        ...prev,
-                        freeMiles: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="eng-rate"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                  >
-                    Extra Per-Mile Rate ($)
-                  </label>
-                  <input
-                    id="eng-rate"
-                    type="number"
-                    min={0}
-                    max={50}
-                    step="0.5"
-                    value={engineDraft.ratePerMile}
-                    onChange={(e) =>
-                      setEngineDraft((prev) => ({
-                        ...prev,
-                        ratePerMile: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="eng-max-miles"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                  >
-                    Max Service Radius (Miles)
-                  </label>
-                  <input
-                    id="eng-max-miles"
-                    type="number"
-                    min={5}
-                    max={200}
-                    value={engineDraft.maxMiles}
-                    onChange={(e) =>
-                      setEngineDraft((prev) => ({
-                        ...prev,
-                        maxMiles: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-4 border-t border-[#DCE4F0]">
-                <div className="space-y-2">
-                  <label
-                    htmlFor="eng-basic-name"
-                    className="block text-xs font-semibold text-[#070B14]"
-                  >
-                    Tier 1 Package Name &amp; Base Price ($)
-                  </label>
-                  <div className="flex gap-2.5">
-                    <input
-                      id="eng-basic-name"
-                      type="text"
-                      value={engineDraft.basicName}
-                      onChange={(e) =>
-                        setEngineDraft((prev) => ({ ...prev, basicName: e.target.value }))
-                      }
-                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                    />
-                    <input
-                      aria-label="Tier 1 Base Price"
-                      type="number"
-                      min={1}
-                      value={engineDraft.basicPrice}
-                      onChange={(e) =>
-                        setEngineDraft((prev) => ({
-                          ...prev,
-                          basicPrice: Number(e.target.value),
-                        }))
-                      }
-                      className="w-24 px-3 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label
-                    htmlFor="eng-full-name"
-                    className="block text-xs font-semibold text-[#070B14]"
-                  >
-                    Tier 2 Package Name &amp; Base Price ($)
-                  </label>
-                  <div className="flex gap-2.5">
-                    <input
-                      id="eng-full-name"
-                      type="text"
-                      value={engineDraft.fullName}
-                      onChange={(e) =>
-                        setEngineDraft((prev) => ({ ...prev, fullName: e.target.value }))
-                      }
-                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                    />
-                    <input
-                      aria-label="Tier 2 Base Price"
-                      type="number"
-                      min={1}
-                      value={engineDraft.fullPrice}
-                      onChange={(e) =>
-                        setEngineDraft((prev) => ({
-                          ...prev,
-                          fullPrice: Number(e.target.value),
-                        }))
-                      }
-                      className="w-24 px-3 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <p className="text-xs text-[#64748B]">
-                  Live example at 15 miles:{' '}
-                  <span className="font-mono text-[#2563EB] font-bold">
-                    +
-                    {formatCurrency(
-                      Math.max(0, 15 - engineDraft.freeMiles) * engineDraft.ratePerMile
-                    )}{' '}
-                    travel fee
-                  </span>
-                </p>
-                <button
-                  type="submit"
-                  disabled={savingEngine}
-                  className="px-6 py-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors shadow-sm"
-                >
-                  {savingEngine ? 'Saving Engine Rules...' : 'Save Engine Configuration'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* TAB 4: SUBSCRIPTION & BILLING */}
-          {activeTab === 'billing' && (
-            <div className="space-y-6">
-              {/* Founding 10 Rate Notice */}
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm">
-                <div className="flex items-center gap-2 font-bold">
-                  <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Founding {FOUNDING_CLIENT_LIMIT} Clients Introductory Pricing</span>
-                </div>
-                <span className="text-amber-900">
-                  Locked rates for our first {FOUNDING_CLIENT_LIMIT} clients · Cancel-anytime
-                  Website Maintenance on both plans.
-                </span>
-              </div>
-
-              {subscription ? (
-                <>
-                  <div className="card-featured-light rounded-2xl overflow-hidden">
-                    <div className="bg-[#070B14] px-6 py-3 flex items-center justify-between text-xs font-mono">
-                      <span
-                        data-testid="billing-sub-status"
-                        className={
-                          subscription.status === 'active'
-                            ? 'text-[#10B981] font-bold'
-                            : 'text-amber-400 font-bold'
-                        }
-                      >
-                        {subscription.status === 'active' ? 'ACTIVE SUBSCRIPTION' : 'CANCELED'}
-                      </span>
-                      <span className="text-slate-400">
-                        {subscription.gatewayMode === 'stripe' ? 'Stripe Live' : 'Verified Sandbox'}
-                      </span>
-                    </div>
-                    <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 bg-white">
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2
-                            data-testid="billing-plan-name"
-                            className="font-display font-bold text-2xl text-[#070B14]"
-                          >
-                            {subscription.planName}
-                          </h2>
-                          {subscription.planId === 'growth_plan' && (
-                            <span
-                              data-testid="billing-contract-term"
-                              className="text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-blue-50 text-[#1D4ED8] border border-blue-200"
-                            >
-                              12-MONTH CONTRACT
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm text-[#475569] font-mono tabular-nums">
-                          {formatCurrency(subscription.monthlyAmount)}/month
-                          {subscription.planId === 'growth_plan' ? ' (12-Month Contract)' : ''} ·
-                          Card {subscription.cardBrand} ending in {subscription.cardLast4} · Next
-                          renewal {subscription.nextBillingDate}
-                        </p>
-                        <p className="text-xs text-[#64748B]">
-                          Billing Email: {subscription.billingEmail} · Ref: {subscription.sessionRef}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenGateway(
-                              subscription.planId === 'growth_plan'
-                                ? 'outright_build'
-                                : 'growth_plan'
-                            )
-                          }
-                          className="px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs sm:text-sm transition-colors shadow-sm"
-                        >
-                          Switch / Upgrade Plan
-                        </button>
-
-                        {subscription.status === 'active' ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onToggleSubscriptionStatus('canceled');
-                              showNotice(
-                                'Subscription marked as canceled at end of current billing period.'
-                              );
-                            }}
-                            className="px-4 py-2.5 rounded-lg bg-[#F4F7FB] hover:bg-red-50 border border-[#CBD5E1] hover:border-red-300 text-[#475569] hover:text-red-600 font-semibold text-xs sm:text-sm transition-colors"
-                          >
-                            Cancel Plan
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onToggleSubscriptionStatus('active');
-                              showNotice('Subscription reactivated.');
-                            }}
-                            className="px-4 py-2.5 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white font-semibold text-xs sm:text-sm transition-colors"
-                          >
-                            Resume Plan
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Website Maintenance Subscription Card (Cancel Anytime on Both Plans) */}
-                  {(() => {
-                    const isOutright = subscription.planId === 'outright_build';
-                    const isMaintenanceOn = subscription.maintenanceStatus !== 'canceled';
-                    return (
-                      <div
-                        data-testid="billing-maintenance-card"
-                        className="card-light rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-5"
-                      >
-                        <div className="space-y-2 max-w-2xl">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Wrench className="w-4 h-4 text-[#2563EB] shrink-0" />
-                            <h3 className="font-display font-bold text-base text-[#070B14]">
-                              Website Maintenance Subscription
-                            </h3>
-                            <span
-                              data-testid="billing-maintenance-status"
-                              className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-md ${
-                                isMaintenanceOn
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
-                              }`}
-                            >
-                              {isOutright
-                                ? isMaintenanceOn
-                                  ? `ACTIVE · $${MAINTENANCE_MONTHLY_RATE}/MO (MONTH 1 FREE)`
-                                  : 'CANCELED · $0/MO'
-                                : isMaintenanceOn
-                                ? `INCLUDED (12 MOS) → $${POST_CONTRACT_MAINTENANCE_RATE}/MO AFTER`
-                                : 'POST-CONTRACT RENEWAL CANCELED'}
-                            </span>
-                          </div>
-                          <p className="text-xs sm:text-sm text-[#475569] leading-relaxed">
-                            {isOutright
-                              ? `Your Outright Build includes Month 1 FREE for bug fixes and launch adjustments. After Month 1, optional Website Maintenance is $${MAINTENANCE_MONTHLY_RATE}/month for updates, uptime care, and fixes—cancel or resume anytime.`
-                              : `Website Maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo value) is INCLUDED for all 12 months of your Growth Plan contract. Once your 12-month contract completes, maintenance automatically continues at just $${POST_CONTRACT_MAINTENANCE_RATE}/month until canceled.`}
-                          </p>
-                          <p className="text-xs text-[#059669] font-medium inline-flex items-center gap-1.5">
-                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                            <span>No lock-in on maintenance — cancel or restart with one click.</span>
-                          </p>
-                          {rewardsSummary.availableCoupons > 0 && (
-                            <p className="text-xs text-[#2563EB] font-medium">
-                              You have {rewardsSummary.availableCoupons} free-month referral{' '}
-                              {rewardsSummary.availableCoupons === 1 ? 'coupon' : 'coupons'} ready —{' '}
-                              <button
-                                type="button"
-                                onClick={() => onChangeTab('rewards')}
-                                className="underline font-bold hover:text-[#1D4ED8]"
-                              >
-                                redeem anytime in Rewards (even without a subscription)
-                              </button>
-                              .
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="shrink-0">
-                          {isMaintenanceOn ? (
-                            <button
-                              type="button"
-                              data-testid="billing-maintenance-toggle"
-                              onClick={async () => {
-                                await onToggleMaintenance(false);
-                                showNotice(
-                                  isOutright
-                                    ? 'Optional $100/mo Website Maintenance canceled. Month 1 free bug fixes remain covered.'
-                                    : 'Post-contract $50/mo Website Maintenance renewal canceled. Your 12-month contract maintenance remains included.'
-                                );
-                              }}
-                              className="px-4 py-2.5 rounded-lg bg-[#F4F7FB] hover:bg-red-50 border border-[#CBD5E1] hover:border-red-300 text-[#475569] hover:text-red-600 font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap"
-                            >
-                              {isOutright
-                                ? 'Cancel Maintenance ($100/mo)'
-                                : 'Cancel Post-Contract Care'}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              data-testid="billing-maintenance-toggle"
-                              onClick={async () => {
-                                await onToggleMaintenance(true);
-                                showNotice(
-                                  isOutright
-                                    ? 'Website Maintenance ($100/mo after Month 1) reactivated.'
-                                    : 'Post-contract Website Maintenance ($50/mo after Month 12) enabled.'
-                                );
-                              }}
-                              className="px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs sm:text-sm transition-colors whitespace-nowrap"
-                            >
-                              {isOutright
-                                ? `Activate $${MAINTENANCE_MONTHLY_RATE}/mo Maintenance`
-                                : `Enable $${POST_CONTRACT_MAINTENANCE_RATE}/mo Post-Contract Care`}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </>
-              ) : (
-                <div className="card-light rounded-2xl p-8 text-center space-y-4">
-                  <Sparkles className="w-8 h-8 text-[#2563EB] mx-auto" />
-                  <h2 className="font-display font-bold text-2xl text-[#070B14]">
-                    Activate Your Aubain Design and Digital Plan
-                  </h2>
-                  <p className="text-sm text-[#475569] max-w-lg mx-auto">
-                    Founding rates for our first {FOUNDING_CLIENT_LIMIT} clients: choose the
-                    Zero-Down Growth Plan ($150 setup + $149/mo · 12-Month Contract with maintenance
-                    included → $50/mo after) or The Outright Build ($600 deposit · 1st month FREE
-                    bug fixes → optional $100/mo maintenance), plus optional Priority Turnaround
-                    (+${PRIORITY_TURNAROUND_FEE}).
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-3 pt-2">
+                  <div className="p-8 text-center space-y-4">
+                    <p className="text-sm text-slate-600">
+                      No active Aubain Design and Digital subscription found on this account yet.
+                    </p>
                     <button
                       type="button"
                       onClick={() => onOpenGateway('growth_plan')}
-                      className="px-5 py-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm"
+                      className="px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm"
                     >
-                      Start Growth Plan ($150 Setup)
+                      Activate Website Subscription
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenGateway('outright_build')}
-                      className="px-5 py-3 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white font-semibold text-sm"
-                    >
-                      Start Outright Build ($600 Deposit)
-                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Website Maintenance Subscription Card (Cancel Anytime on Both Plans) */}
+              {subscription && (
+                <div className="card-light rounded-2xl p-6 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                        <Wrench className="w-3.5 h-3.5" />
+                        <span>Website Maintenance Subscription · Cancel Anytime</span>
+                      </p>
+                      <h3 className="font-display font-bold text-lg text-[#070B14]">
+                        {subscription.planId === 'outright_build'
+                          ? `Optional $${MAINTENANCE_MONTHLY_RATE}/mo Website Maintenance`
+                          : `Included During 12-Mo Contract → $${POST_CONTRACT_MAINTENANCE_RATE}/mo After`}
+                      </h3>
+                      <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
+                        {subscription.planId === 'outright_build'
+                          ? `Your Outright Build includes Month 1 FREE for bug fixes & adjustments. Keep the optional $${MAINTENANCE_MONTHLY_RATE}/month maintenance subscription active for ongoing updates, hosting & priority support—or cancel anytime with zero lock-in.`
+                          : `Website maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo value) is fully included at no extra cost during your 12-month contract. Once your 12-month term completes on ${contract.endDateLabel}, maintenance automatically continues at just $${POST_CONTRACT_MAINTENANCE_RATE}/month until canceled.`}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:items-end gap-2.5 shrink-0">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold ${
+                          subscription.maintenanceStatus === 'canceled'
+                            ? 'bg-slate-100 text-slate-600'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {subscription.maintenanceStatus === 'canceled'
+                          ? 'Maintenance Canceled'
+                          : subscription.planId === 'growth_plan'
+                          ? 'Included in 12-Mo Term'
+                          : 'Active (Month 1 Free)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const enabling = subscription.maintenanceStatus === 'canceled';
+                          await onToggleMaintenance(enabling);
+                          showToast(
+                            enabling
+                              ? subscription.planId === 'outright_build'
+                                ? `Website maintenance enabled ($${MAINTENANCE_MONTHLY_RATE}/mo after free Month 1).`
+                                : `Post-contract $${POST_CONTRACT_MAINTENANCE_RATE}/mo maintenance renewal enabled.`
+                              : 'Website maintenance subscription canceled.'
+                          );
+                        }}
+                        className={`px-4 py-2 rounded-xl font-bold text-xs transition-colors ${
+                          subscription.maintenanceStatus === 'canceled'
+                            ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                            : 'bg-[#F4F7FB] hover:bg-red-50 border border-[#DCE4F0] hover:border-red-200 text-slate-700 hover:text-red-700'
+                        }`}
+                      >
+                        {subscription.maintenanceStatus === 'canceled'
+                          ? subscription.planId === 'outright_build'
+                            ? `Enable Maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo)`
+                            : `Enable Post-Contract ($${POST_CONTRACT_MAINTENANCE_RATE}/mo)`
+                          : 'Cancel Maintenance Subscription'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* Day-One Launch Add-Ons Quick-Order Strip */}
-              <div className="card-light rounded-2xl p-5 sm:p-6 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display font-bold text-base text-[#070B14]">
-                      Day-One Launch Package Add-Ons
-                    </h3>
-                    <p className="text-xs text-[#64748B] mt-0.5">
-                      Bundle 3D logo design, QR business cards, social launch graphics, or local SEO
-                      straight through checkout.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenGateway(subscription?.planId || 'growth_plan', [
-                        'logo_3d',
-                        'business_cards',
-                      ])
-                    }
-                    className="px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs whitespace-nowrap self-start sm:self-auto"
-                  >
-                    Order Add-Ons in Checkout
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {PACKAGE_ADDONS.slice(0, 4).map((addon) => (
-                    <button
-                      key={addon.id}
-                      type="button"
-                      onClick={() =>
-                        onOpenGateway(subscription?.planId || 'growth_plan', [addon.id])
-                      }
-                      className="text-left p-3.5 rounded-xl bg-[#F4F7FB] hover:bg-blue-50/70 border border-[#DCE4F0] hover:border-[#2563EB]/50 transition-colors space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#070B14] truncate">
-                          {addon.shortName}
-                        </span>
-                        <span className="font-mono text-xs font-bold text-[#2563EB] shrink-0">
-                          +${addon.price}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#64748B] truncate">{addon.deliverable}</p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Plan Comparison Reference */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {(['growth_plan', 'outright_build'] as PlanId[]).map((id) => {
-                  const p = PLANS[id];
-                  const isCurrent =
-                    subscription?.planId === id && subscription.status === 'active';
-                  return (
-                    <div
-                      key={id}
-                      className="card-light rounded-xl p-5 flex flex-col justify-between gap-4"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="font-display font-bold text-base text-[#070B14]">
-                            {p.name}
-                          </h3>
-                          <span className="font-mono tabular-nums text-xs font-bold text-[#2563EB]">
-                            {p.billingCadence}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#64748B] mt-1">{p.audience}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isCurrent}
-                        onClick={() => onOpenGateway(id)}
-                        className={`w-full py-2.5 rounded-lg text-xs font-bold transition-colors ${
-                          isCurrent
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
-                            : 'bg-[#070B14] hover:bg-[#0F172A] text-white'
-                        }`}
-                      >
-                        {isCurrent ? 'Current Active Plan' : `Select ${p.name}`}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Invoices Ledger */}
-              <div className="card-light rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
+              {/* Payment History & Receipts */}
+              <div className="card-light rounded-2xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
                   <h3 className="font-display font-bold text-base text-[#070B14]">
                     Payment History &amp; Receipts
                   </h3>
-                  <span className="text-xs font-mono tabular-nums text-[#64748B]">
-                    {invoices.length} receipts
+                  <span className="text-xs font-mono text-slate-500">
+                    {invoices.length} {invoices.length === 1 ? 'receipt' : 'receipts'}
                   </span>
                 </div>
                 {invoices.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-[#64748B]">
+                  <div className="p-8 text-center text-sm text-slate-500">
                     No billing invoices recorded yet.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-[#DCE4F0] text-xs text-[#64748B] bg-[#F4F7FB]">
+                        <tr className="border-b border-[#DCE4F0] text-xs text-slate-500 bg-[#F4F7FB]">
                           <th className="py-3 px-4 font-semibold">Date</th>
                           <th className="py-3 px-4 font-semibold">Description</th>
                           <th className="py-3 px-4 font-semibold">Card</th>
+                          <th className="py-3 px-4 font-semibold">Status</th>
                           <th className="py-3 px-4 font-semibold text-right">Amount</th>
-                          <th className="py-3 px-4 font-semibold text-right">Receipt</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#DCE4F0] text-sm">
                         {invoices.map((inv) => (
                           <tr key={inv.id} className="hover:bg-[#F4F7FB]">
-                            <td className="py-3 px-4 font-mono tabular-nums text-xs text-[#64748B] whitespace-nowrap">
+                            <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
                               {inv.createdAt}
                             </td>
-                            <td className="py-3 px-4">
-                              <p className="font-semibold text-[#070B14] text-xs sm:text-sm">
-                                {inv.planName}
-                              </p>
-                              <p className="text-xs text-[#64748B]">{inv.description}</p>
+                            <td className="py-3.5 px-4">
+                              <p className="font-bold text-[#070B14]">{inv.planName}</p>
+                              <p className="text-xs text-slate-500">{inv.description}</p>
                             </td>
-                            <td className="py-3 px-4 font-mono text-xs text-[#475569] whitespace-nowrap">
+                            <td className="py-3.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
                               •••• {inv.cardLast4}
                             </td>
-                            <td className="py-3 px-4 font-mono tabular-nums font-bold text-right text-[#059669] whitespace-nowrap">
-                              {formatCurrency(inv.amount)}
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <span className="text-xs font-bold text-emerald-700 capitalize">
+                                {inv.status}
+                              </span>
                             </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadInvoice(inv)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-xs font-semibold text-[#070B14]"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Receipt</span>
-                              </button>
+                            <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-right text-[#070B14] whitespace-nowrap">
+                              {formatCurrency(inv.amount)}
                             </td>
                           </tr>
                         ))}
@@ -1633,745 +1067,756 @@ export function Dashboard({
             </div>
           )}
 
-          {/* TAB 5: REWARDS & REFERRALS */}
-          {activeTab === 'rewards' && (
-            <div data-testid="dashboard-rewards-tab" className="space-y-6">
-              {/* Hero Referral Share Card */}
-              <div className="rounded-2xl bg-[#070B14] text-white border border-[#1E293B] overflow-hidden shadow-lg">
-                <div className="p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="space-y-2.5 max-w-2xl">
-                    <div className="inline-flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-[#38BDF8]">
-                      <Gift className="w-4 h-4" />
-                      <span>ADD Client Referral Rewards Program</span>
-                    </div>
-                    <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight">
-                      Send a New Client, Earn 1 Free Month of Maintenance
+          {/* TAB 3: MY ADD-ONS */}
+          {activeTab === 'addons' && (
+            <div className="space-y-6" data-testid="client-addons-tab">
+              {/* Active / Purchased Add-Ons */}
+              <div className="card-light rounded-2xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-bold text-lg text-[#070B14]">
+                      Your Active Add-Ons ({activeAddons.length})
                     </h2>
-                    <p className="text-sm text-slate-300 leading-relaxed">
-                      Share your personal referral code below. When a referred business submits a
-                      quote using your code, signs up, and has their website build accepted by ADD,
-                      a <strong className="text-white">1-Month Free Maintenance Coupon</strong>{' '}
-                      automatically unlocks in your account. Redeem it at any time—whether you have
-                      an active maintenance subscription or want to use it as a one-time 1-month
-                      pass with no subscription required.
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Products and brand kits included on your ADD account. Completed files appear in{' '}
+                      <strong>My Files &amp; Products</strong>.
                     </p>
                   </div>
-
-                  {/* Personal Code Box */}
-                  <div className="w-full lg:w-80 shrink-0 rounded-xl bg-[#0F172A] border border-[#38BDF8]/30 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                        Your Referral Code
-                      </span>
-                      <span className="text-[11px] font-mono text-[#10B981] font-semibold">
-                        ACTIVE
-                      </span>
-                    </div>
-                    <div
-                      data-testid="client-referral-code"
-                      className="px-3.5 py-2.5 rounded-lg bg-[#070B14] border border-[#1E293B] font-mono font-extrabold text-xl tracking-wider text-[#38BDF8] text-center select-all"
-                    >
-                      {referralCode}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyReferral('code')}
-                        className="py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        {copiedType === 'code' ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy Code</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyReferral('link')}
-                        className="py-2 px-3 rounded-lg bg-[#1E293B] hover:bg-slate-700 text-slate-100 font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        {copiedType === 'link' ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                            <span>Link Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Link2 className="w-3.5 h-3.5" />
-                            <span>Copy Link</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onChangeTab('deliverables')}
+                    className="px-3.5 py-2 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <FolderDown className="w-3.5 h-3.5" />
+                    <span>Open Delivered Files ({deliverables.length})</span>
+                  </button>
                 </div>
 
-                {/* 3-Step Qualification Rule Strip */}
-                <div className="grid grid-cols-1 md:grid-cols-3 border-t border-[#1E293B] divide-y md:divide-y-0 md:divide-x divide-[#1E293B] bg-[#0B1220]">
-                  <div className="p-4 flex items-start gap-3">
-                    <span className="w-6 h-6 rounded-md bg-[#2563EB]/20 border border-[#38BDF8]/40 text-[#38BDF8] font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                      1
-                    </span>
-                    <div>
-                      <p className="text-xs font-bold text-white">Friend Uses Code on Quote</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Your referral enters <span className="font-mono text-slate-200">{referralCode}</span>{' '}
-                        when submitting their free mockup quote request.
-                      </p>
-                    </div>
+                {activeAddons.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    You haven&apos;t added any Day-One Add-Ons yet. Pick any product below to add it
+                    to your account!
                   </div>
-                  <div className="p-4 flex items-start gap-3">
-                    <span className="w-6 h-6 rounded-md bg-[#2563EB]/20 border border-[#38BDF8]/40 text-[#38BDF8] font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                      2
-                    </span>
-                    <div>
-                      <p className="text-xs font-bold text-white">Signs Up &amp; Build Accepted</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        The new customer must sign up for a plan and have their website build
-                        accepted before your coupon is issued.
-                      </p>
-                    </div>
+                ) : (
+                  <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {activeAddons.map((id) => {
+                      const addon = PACKAGE_ADDONS_MAP[id];
+                      if (!addon) return null;
+                      return (
+                        <div
+                          key={id}
+                          className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                                {addon.category}
+                              </span>
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Purchased</span>
+                              </span>
+                            </div>
+                            <h3 className="font-display font-bold text-sm text-[#070B14]">
+                              {addon.name}
+                            </h3>
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              {addon.description}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onChangeTab('deliverables')}
+                            className="w-full py-2 px-3 rounded-lg bg-white hover:bg-emerald-100/60 border border-emerald-200 text-emerald-900 font-bold text-xs transition-colors"
+                          >
+                            View Uploaded Files →
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="p-4 flex items-start gap-3">
-                    <span className="w-6 h-6 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                      3
-                    </span>
-                    <div>
-                      <p className="text-xs font-bold text-white">Redeem Anytime — Subscribed or Not</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Use as a free month on your active maintenance plan OR as a standalone
-                        one-time 30-day maintenance pass ($0 recurring).
+                )}
+              </div>
+
+              {/* Available Add-Ons Marketplace (LAUNCH10 25% OFF) */}
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>
+                        {LAUNCH_DISCOUNT_PERCENT}% OFF Founding Sale · Code {LAUNCH_PROMO_CODE}
+                      </span>
+                    </p>
+                    <h2 className="font-display font-extrabold text-xl text-[#070B14] mt-0.5">
+                      Available Add-Ons You Can Order Anytime
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    All deliverables are uploaded straight to your My Files &amp; Products vault.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {PACKAGE_ADDONS.map((addon) => {
+                    const alreadyOwned = activeAddons.includes(addon.id);
+                    return (
+                      <div
+                        key={addon.id}
+                        className="card-light rounded-2xl p-5 flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB]">
+                              {addon.category}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-mono text-[10px] font-bold">
+                              25% OFF
+                            </span>
+                          </div>
+                          <h3 className="font-display font-bold text-base text-[#070B14]">
+                            {addon.name}
+                          </h3>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {addon.description}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-500 pt-1">
+                            Deliverable: <strong className="text-[#070B14]">{addon.deliverable}</strong>
+                          </p>
+                        </div>
+
+                        <div className="pt-3 border-t border-[#DCE4F0] flex items-center justify-between gap-3">
+                          <div>
+                            <span className="text-xs font-mono line-through text-slate-400 block">
+                              ${addon.fullPrice}
+                            </span>
+                            <span className="font-display font-extrabold text-xl font-mono text-[#070B14]">
+                              ${addon.price}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextAddons = alreadyOwned
+                                ? activeAddons
+                                : [...activeAddons, addon.id];
+                              onOpenGateway(subscription?.planId || 'growth_plan', nextAddons);
+                            }}
+                            className={`px-4 py-2 rounded-xl font-bold text-xs transition-colors ${
+                              alreadyOwned
+                                ? 'bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-[#070B14]'
+                                : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm'
+                            }`}
+                          >
+                            {alreadyOwned ? 'Order Extra Copy' : 'Add to Account'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: MY FILES & PRODUCTS (OWNER-UPLOADED DELIVERABLES VAULT) */}
+          {activeTab === 'deliverables' && (
+            <div className="space-y-6" data-testid="client-deliverables-tab">
+              <div className="card-light rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                    <FolderDown className="w-3.5 h-3.5" />
+                    <span>Private Client Deliverables Vault</span>
+                  </p>
+                  <h2 className="font-display font-extrabold text-xl text-[#070B14]">
+                    Files &amp; Products Uploaded for {businessName}
+                  </h2>
+                  <p className="text-xs text-slate-600 max-w-2xl">
+                    Every add-on and brand asset created for your business—business card designs, QR
+                    codes, social media bundles, 3D logos, and print flyers—is uploaded directly by
+                    the ADD team for instant preview and download.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRefreshFilesClick}
+                  disabled={refreshingFiles}
+                  className="px-4 py-2.5 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-xs inline-flex items-center gap-2 shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingFiles ? 'animate-spin' : ''}`} />
+                  <span>{refreshingFiles ? 'Checking...' : 'Check for New Files'}</span>
+                </button>
+              </div>
+
+              {/* Category Filter Strip */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('all')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    categoryFilter === 'all'
+                      ? 'bg-[#070B14] text-white'
+                      : 'bg-white border border-[#DCE4F0] text-slate-600 hover:text-[#070B14]'
+                  }`}
+                >
+                  All Files ({deliverables.length})
+                </button>
+                {DELIVERABLE_CATEGORIES.map((cat) => {
+                  const count = deliverables.filter((d) => d.category === cat.id).length;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat.id)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                        categoryFilter === cat.id
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-white border border-[#DCE4F0] text-slate-600 hover:text-[#070B14]'
+                      }`}
+                    >
+                      {cat.shortLabel}
+                      {count > 0 ? ` (${count})` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Deliverables Grid */}
+              {filteredDeliverables.length === 0 ? (
+                <div className="card-light rounded-2xl p-10 text-center space-y-3">
+                  <FolderDown className="w-10 h-10 text-slate-300 mx-auto" />
+                  <h3 className="font-display font-bold text-base text-[#070B14]">
+                    {categoryFilter === 'all'
+                      ? 'No products uploaded yet'
+                      : `No ${DELIVERABLE_CATEGORY_MAP[categoryFilter].label} uploaded yet`}
+                  </h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Need business cards, a QR code pack, or a social media launch bundle? Order any
+                    add-on and our team will upload the finished files directly to your vault.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onChangeTab('addons')}
+                    className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs"
+                  >
+                    Browse Available Add-Ons
+                  </button>
+                </div>
+              ) : (
+                <div
+                  data-testid="client-deliverables-list"
+                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+                >
+                  {filteredDeliverables.map((item) => {
+                    const isImg = isPreviewableImageMime(item.mimeType, item.fileName);
+                    const catMeta = DELIVERABLE_CATEGORY_MAP[item.category];
+                    return (
+                      <div
+                        key={item.id}
+                        data-testid={`client-deliverable-${item.id}`}
+                        className="card-light rounded-2xl overflow-hidden flex flex-col justify-between"
+                      >
+                        <div>
+                          {/* Preview Header */}
+                          <div className="relative h-44 bg-[#070B14] border-b border-[#DCE4F0] flex items-center justify-center overflow-hidden">
+                            {isImg ? (
+                              <img
+                                src={item.fileUrl}
+                                alt={item.title}
+                                className="w-full h-full object-contain p-3"
+                              />
+                            ) : (
+                              <div className="text-center space-y-2 p-4">
+                                {item.fileName.toLowerCase().endsWith('.zip') ? (
+                                  <FileArchive className="w-10 h-10 text-[#38BDF8] mx-auto" />
+                                ) : (
+                                  <FileText className="w-10 h-10 text-[#38BDF8] mx-auto" />
+                                )}
+                                <p className="font-mono text-xs text-slate-300 truncate max-w-[220px]">
+                                  {item.fileName}
+                                </p>
+                              </div>
+                            )}
+                            <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-[#070B14]/85 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-[#38BDF8]">
+                              {catMeta?.shortLabel || 'Product'}
+                            </span>
+                            {isImg && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewItem(item)}
+                                aria-label={`Enlarge ${item.title}`}
+                                className="absolute top-3 right-3 p-2 rounded-lg bg-[#070B14]/85 hover:bg-[#2563EB] border border-white/15 text-white transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Metadata Body */}
+                          <div className="p-4 space-y-2">
+                            <h3 className="font-display font-bold text-sm text-[#070B14] leading-snug">
+                              {item.title}
+                            </h3>
+                            <p className="text-[11px] font-mono text-slate-500 truncate">
+                              {item.fileName} · {formatFileSize(item.fileSizeBytes)}
+                            </p>
+                            {item.notes && (
+                              <p className="text-xs text-slate-600 leading-relaxed">{item.notes}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="px-4 py-3 bg-[#F4F7FB] border-t border-[#DCE4F0] flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Uploaded {item.createdAt}
+                          </span>
+                          <a
+                            href={`${item.fileUrl}?download=1&name=${encodeURIComponent(item.fileName)}`}
+                            download={item.fileName}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: REWARDS & REFERRALS */}
+          {activeTab === 'rewards' && (
+            <div className="space-y-6" data-testid="client-rewards-tab">
+              {/* Hero Referral Code + Sign-Up Phone Generator */}
+              <div className="card-featured-light rounded-2xl overflow-hidden">
+                <div className="px-6 py-3 bg-[#070B14] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold uppercase tracking-wider text-[#38BDF8] flex items-center gap-1.5">
+                    <Gift className="w-3.5 h-3.5" />
+                    <span>ADD Client Referral Rewards Program</span>
+                  </span>
+                  <span className="font-mono text-emerald-400 font-semibold">
+                    1 Free Month Maintenance Per Accepted Referral
+                  </span>
+                </div>
+
+                <div className="p-6 space-y-5">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="lg:col-span-7 space-y-3">
+                      <h2 className="font-display font-extrabold text-2xl text-[#070B14]">
+                        Refer a Business, Get a Free Month of Maintenance
+                      </h2>
+                      <p className="text-sm text-slate-600 leading-relaxed">
+                        Send new customers to Aubain Design and Digital with your personal referral
+                        code. Your code is built from your{' '}
+                        <strong>First &amp; Last Initials + the last 4 digits of your sign-up phone number</strong>{' '}
+                        (for example, <span className="font-mono font-bold text-[#070B14]">MA1900</span>).
+                        Once your referred customer submits a quote with your code, signs up, and
+                        has their website build accepted, a{' '}
+                        <strong>1-Month Free Maintenance Coupon</strong> is unlocked right here.
                       </p>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+                        <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
+                          <p className="font-bold text-[#2563EB]">1. Quote with Code</p>
+                          <p className="text-slate-600 mt-0.5">
+                            They enter <span className="font-mono font-bold">{referralCode}</span>{' '}
+                            when requesting a quote.
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
+                          <p className="font-bold text-[#2563EB]">2. Sign Up &amp; Accept Build</p>
+                          <p className="text-slate-600 mt-0.5">
+                            Coupon unlocks once they sign up and their site build is accepted.
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <p className="font-bold text-emerald-800">3. Redeem Anytime</p>
+                          <p className="text-emerald-900 mt-0.5">
+                            Use on an active plan OR as a standalone 1-month pass without subscribing.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-5 p-5 rounded-2xl bg-[#F4F7FB] border border-[#DCE4F0] space-y-3.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Your Personal Referral Code
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <div
+                          data-testid="client-referral-code"
+                          className="flex-1 px-4 py-3 rounded-xl bg-[#070B14] text-[#38BDF8] font-mono font-extrabold text-2xl tracking-widest text-center"
+                        >
+                          {referralCode}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(referralCode, 'code')}
+                          className="px-3.5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                        >
+                          {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                          <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(referralShareUrl, 'link')}
+                        className="w-full py-2.5 px-3.5 rounded-xl bg-white hover:bg-slate-100 border border-[#CBD5E1] text-xs font-bold text-[#070B14] inline-flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>
+                          {copiedLink
+                            ? 'Referral Quote Link Copied!'
+                            : 'Copy Pre-Filled Quote Referral Link'}
+                        </span>
+                      </button>
+
+                      {/* Sign-Up Name & Phone Code Customizer */}
+                      <form
+                        onSubmit={handleSaveProfileCode}
+                        className="pt-3 border-t border-[#DCE4F0] space-y-2.5"
+                      >
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                          <Phone className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span>Verify Name &amp; Sign-Up Phone</span>
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            aria-label="Full Name for Referral Initials"
+                            data-testid="rewards-profile-name"
+                            value={profileNameInput}
+                            onChange={(e) => setProfileNameInput(e.target.value)}
+                            placeholder="First & Last Name"
+                            className="px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                          />
+                          <input
+                            type="tel"
+                            aria-label="Sign-Up Phone Number"
+                            data-testid="rewards-profile-phone"
+                            value={profilePhoneInput}
+                            onChange={(e) => setProfilePhoneInput(e.target.value)}
+                            placeholder="(801) 555-1900"
+                            className="px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-mono text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Preview:{' '}
+                            <strong className="font-mono text-[#070B14]">
+                              {previewCalculatedCode}
+                            </strong>
+                          </span>
+                          <button
+                            type="submit"
+                            disabled={savingProfile}
+                            data-testid="rewards-profile-save"
+                            className="px-3 py-1.5 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>{savingProfile ? 'Saving...' : 'Update My Code'}</span>
+                          </button>
+                        </div>
+                      </form>
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* Rewards KPI Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="card-light rounded-xl p-4 sm:p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Available Coupons</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Available Free Months</p>
                   <p
-                    data-testid="rewards-available-count"
-                    className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#059669] mt-1"
+                    data-testid="rewards-available-coupons"
+                    className="font-display font-extrabold text-3xl font-mono tabular-nums text-emerald-700 mt-1"
                   >
                     {rewardsSummary.availableCoupons}
                   </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">Ready to redeem anytime</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Ready to redeem anytime (no subscription needed)
+                  </p>
                 </div>
-                <div className="card-light rounded-xl p-4 sm:p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Pending Referrals</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-amber-600 mt-1">
+
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Pending Referrals</p>
+                  <p className="font-display font-extrabold text-3xl font-mono tabular-nums text-amber-600 mt-1">
                     {rewardsSummary.pendingReferrals}
                   </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">Awaiting signup / build OK</p>
-                </div>
-                <div className="card-light rounded-xl p-4 sm:p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Accepted Builds</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#2563EB] mt-1">
-                    {rewardsSummary.acceptedReferrals}
+                  <p className="text-xs text-slate-500 mt-1">
+                    Waiting for customer signup &amp; build acceptance
                   </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">Qualified referrals</p>
                 </div>
-                <div className="card-light rounded-xl p-4 sm:p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Redeemed Free Months</p>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-[#070B14] mt-1">
-                    {rewardsSummary.redeemedCoupons}
+
+                <div className="card-light rounded-xl p-5">
+                  <p className="text-xs font-semibold text-slate-500">Total Free Months Earned</p>
+                  <p className="font-display font-extrabold text-3xl font-mono tabular-nums text-[#2563EB] mt-1">
+                    {rewardsSummary.totalMonthsEarned}
                   </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">
-                    {rewardsSummary.totalMonthsEarned} total months earned
+                  <p className="text-xs text-slate-500 mt-1">
+                    {rewardsSummary.redeemedCoupons} redeemed · {rewardsSummary.acceptedReferrals}{' '}
+                    accepted builds
                   </p>
                 </div>
               </div>
 
-              {rewardsError && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm flex items-center justify-between gap-2"
-                >
-                  <span>{rewardsError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setRewardsError(null)}
-                    aria-label="Dismiss rewards error"
-                    className="text-red-500 hover:text-red-800"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {/* Free Maintenance Coupons Wallet */}
+              {/* Maintenance Coupons Wallet */}
               <div className="card-light rounded-2xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="px-6 py-4 border-b border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display font-bold text-base text-[#070B14] flex items-center gap-2">
-                      <Ticket className="w-4 h-4 text-[#2563EB]" />
+                      <Sparkles className="w-4 h-4 text-[#2563EB]" />
                       <span>Your Free Maintenance Coupons</span>
                     </h3>
-                    <p
-                      data-testid="rewards-redemption-mode-note"
-                      className="text-xs text-[#475569] mt-0.5"
-                    >
-                      {currentRedemptionMode === 'subscription_month_credit'
-                        ? 'Your maintenance plan is active — redeeming a coupon applies a 1-Month Subscription Maintenance Credit to your account.'
-                        : 'No active maintenance subscription detected — redeeming a coupon activates a One-Time 30-Day Standalone Maintenance Pass ($0 recurring, no subscription required).'}
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {redemptionMode === 'subscription_month_credit'
+                        ? 'You currently have maintenance active — redeeming credits your next billing cycle ($0).'
+                        : 'You are NOT subscribed to maintenance — redeeming activates a one-time 30-day maintenance pass with no recurring billing!'}
                     </p>
                   </div>
                   <button
                     type="button"
+                    onClick={handleRefreshRewardsClick}
                     disabled={refreshingRewards}
-                    onClick={async () => {
-                      setRefreshingRewards(true);
-                      try {
-                        await onRefreshRewards();
-                        showNotice('Checked for newly accepted referral rewards.');
-                      } finally {
-                        setRefreshingRewards(false);
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#CBD5E1] text-xs font-semibold text-[#070B14] inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+                    className="px-3.5 py-2 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-xs font-bold text-[#070B14] inline-flex items-center gap-1.5 shrink-0"
                   >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${refreshingRewards ? 'animate-spin' : ''}`}
-                    />
-                    <span>Refresh Status</span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingRewards ? 'animate-spin' : ''}`} />
+                    <span>{refreshingRewards ? 'Syncing...' : 'Refresh Rewards'}</span>
                   </button>
                 </div>
 
-                <div data-testid="rewards-coupons-list" className="divide-y divide-[#DCE4F0]">
-                  {coupons.length === 0 ? (
-                    <div className="p-8 text-center space-y-2">
-                      <p className="text-sm font-semibold text-[#070B14]">
-                        No maintenance coupons unlocked yet.
-                      </p>
-                      <p className="text-xs text-[#64748B] max-w-md mx-auto">
-                        Share your referral code <span className="font-mono font-bold">{referralCode}</span>{' '}
-                        with another business owner. Once they submit a quote with your code, sign
-                        up, and have their site build accepted, your 1-month free coupon appears
-                        here.
-                      </p>
-                    </div>
-                  ) : (
-                    coupons.map((coupon) => {
+                {coupons.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No free maintenance coupons unlocked yet. Share your code{' '}
+                    <span className="font-mono font-bold text-[#070B14]">{referralCode}</span> — as
+                    soon as a referred business signs up and accepts their build, your coupon will
+                    appear here.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#DCE4F0]" data-testid="client-coupons-list">
+                    {coupons.map((coupon) => {
                       const isAvailable = coupon.status === 'available';
-                      const isRedeeming = redeemingCouponId === coupon.id;
                       return (
                         <div
                           key={coupon.id}
                           data-testid={`coupon-card-${coupon.id}`}
-                          className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F8FAFC]"
+                          className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                         >
-                          <div className="space-y-1.5 flex-1 min-w-0">
+                          <div className="space-y-1.5 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-extrabold text-sm text-[#070B14]">
+                              <span className="px-2.5 py-1 rounded-md bg-[#070B14] text-[#38BDF8] font-mono text-xs font-bold">
                                 {coupon.code}
                               </span>
                               <span
-                                className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-md ${
+                                className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${
                                   isAvailable
-                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                    : 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                                    : 'bg-slate-100 border border-slate-200 text-slate-600'
                                 }`}
                               >
-                                {isAvailable ? 'AVAILABLE · 1 FREE MONTH' : 'REDEEMED'}
+                                {isAvailable ? 'Available to Redeem' : 'Redeemed'}
                               </span>
-                              {!isAvailable && (
-                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                                  {coupon.redemptionMode === 'standalone_one_time_pass'
-                                    ? 'One-Time 30-Day Pass · No Subscription Required'
-                                    : '1-Month Subscription Credit'}
-                                </span>
-                              )}
                             </div>
-
-                            <p className="text-xs sm:text-sm text-[#475569]">
-                              Earned from accepted build:{' '}
-                              <strong className="text-[#070B14]">
-                                {coupon.referredBusinessName}
-                              </strong>{' '}
-                              · Issued {coupon.createdAt}
+                            <p className="text-sm font-bold text-[#070B14]">
+                              1 Month Free Website Maintenance — Earned from{' '}
+                              <span className="text-[#2563EB]">{coupon.referredBusinessName}</span>
                             </p>
-
-                            {isAvailable ? (
-                              <p className="text-xs text-[#059669] font-medium">
-                                {currentRedemptionMode === 'subscription_month_credit'
-                                  ? 'Will apply as a 1-Month Credit toward your active maintenance plan.'
-                                  : 'Will activate a One-Time 30-Day Standalone Maintenance Pass — no subscription required, $0 recurring.'}
+                            <p className="text-xs text-slate-500">
+                              Issued {coupon.createdAt}
+                              {!isAvailable && coupon.redeemedAt && (
+                                <>
+                                  {' '}
+                                  · Redeemed {coupon.redeemedAt} (
+                                  {coupon.redemptionMode === 'standalone_one_time_pass'
+                                    ? 'One-Time 30-Day Pass — No Subscription Required'
+                                    : 'Credited to Active Maintenance Plan'}
+                                  {coupon.validUntil ? ` · Active through ${coupon.validUntil}` : ''}
+                                  )
+                                </>
+                              )}
+                            </p>
+                            {coupon.requestNote && (
+                              <p className="text-xs text-slate-700 bg-[#F4F7FB] border border-[#DCE4F0] rounded-lg px-3 py-1.5 mt-1">
+                                Maintenance Request: {coupon.requestNote}
                               </p>
-                            ) : (
-                              <div className="text-xs text-[#475569] space-y-0.5">
-                                <p className="font-mono text-[#059669] font-semibold">
-                                  Redeemed {coupon.redeemedAt} · Coverage active through{' '}
-                                  {coupon.validUntil}
-                                </p>
-                                {coupon.requestNote && (
-                                  <p className="text-[#475569]">
-                                    Maintenance Request: <span className="italic">{coupon.requestNote}</span>
-                                  </p>
-                                )}
-                              </div>
                             )}
                           </div>
 
                           {isAvailable ? (
-                            <div className="w-full lg:w-80 shrink-0 space-y-2">
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 lg:w-[400px]">
                               <input
                                 type="text"
-                                aria-label={`Maintenance request note for ${coupon.code}`}
-                                value={couponNotes[coupon.id] || ''}
+                                aria-label={`Optional maintenance note for coupon ${coupon.code}`}
+                                value={redeemNotes[coupon.id] || ''}
                                 onChange={(e) =>
-                                  setCouponNotes((prev) => ({
+                                  setRedeemNotes((prev) => ({
                                     ...prev,
                                     [coupon.id]: e.target.value,
                                   }))
                                 }
-                                placeholder="Optional: list updates or fixes you want this month..."
-                                className="w-full px-3 py-2 rounded-lg bg-[#F4F7FB] border border-[#CBD5E1] text-xs text-[#070B14] placeholder-[#94A3B8] focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                                placeholder="Optional update request (e.g., holiday banner)..."
+                                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#F4F7FB] border border-slate-300 text-xs text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
                               />
                               <button
                                 type="button"
-                                disabled={isRedeeming}
                                 data-testid={`redeem-coupon-${coupon.id}`}
-                                onClick={() => handleRedeemCouponClick(coupon)}
-                                className="w-full py-2.5 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs transition-colors shadow-sm"
+                                disabled={redeemingId === coupon.id}
+                                onClick={() => handleRedeemClick(coupon.id)}
+                                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs whitespace-nowrap transition-colors shadow-sm"
                               >
-                                {isRedeeming
-                                  ? 'Redeeming Coupon...'
-                                  : currentRedemptionMode === 'subscription_month_credit'
-                                  ? 'Redeem 1-Month Subscription Credit'
-                                  : 'Redeem One-Time 1-Month Pass (No Sub Needed)'}
+                                {redeemingId === coupon.id
+                                  ? 'Applying...'
+                                  : redemptionMode === 'standalone_one_time_pass'
+                                  ? 'Redeem 1-Mo Free Pass'
+                                  : 'Apply Free Month'}
                               </button>
                             </div>
                           ) : (
-                            <div className="shrink-0 flex items-center gap-1.5 text-xs font-bold text-[#059669] bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg self-start lg:self-center">
-                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 shrink-0">
+                              <CheckCircle2 className="w-4 h-4" />
                               <span>Applied</span>
-                            </div>
+                            </span>
                           )}
                         </div>
                       );
-                    })
-                  )}
-                </div>
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Referral Qualification Tracker */}
               <div className="card-light rounded-2xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#DCE4F0] flex items-center justify-between gap-2">
+                <div className="px-6 py-4 border-b border-[#DCE4F0] flex items-center justify-between">
                   <div>
                     <h3 className="font-display font-bold text-base text-[#070B14]">
-                      Referral Qualification Tracker
+                      Your Referred Customers
                     </h3>
-                    <p className="text-xs text-[#64748B] mt-0.5">
-                      Only businesses that submitted your referral code appear here. Coupons unlock
-                      once all 3 milestones are verified.
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Each referred customer must submit a quote with{' '}
+                      <span className="font-mono font-bold text-[#070B14]">{referralCode}</span>,
+                      sign up, and have their site build accepted to issue your coupon.
                     </p>
                   </div>
-                  <span className="font-mono text-xs text-[#64748B] whitespace-nowrap">
+                  <span className="text-xs font-mono text-slate-500">
                     {referrals.length} {referrals.length === 1 ? 'referral' : 'referrals'}
                   </span>
                 </div>
 
-                <div data-testid="rewards-referrals-list" className="divide-y divide-[#DCE4F0]">
-                  {referrals.length === 0 ? (
-                    <div className="p-8 text-center text-xs sm:text-sm text-[#64748B]">
-                      No referred quotes recorded with code{' '}
-                      <span className="font-mono font-bold text-[#070B14]">{referralCode}</span>{' '}
-                      yet.
-                    </div>
-                  ) : (
-                    referrals.map((ref) => (
+                {referrals.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No referrals tracked for <span className="font-mono font-bold">{referralCode}</span>{' '}
+                    yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#DCE4F0]">
+                    {referrals.map((ref) => (
                       <div
                         key={ref.id}
-                        className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[#F8FAFC]"
+                        className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
-                        <div className="space-y-1">
-                          <p className="font-display font-bold text-sm sm:text-base text-[#070B14]">
+                        <div>
+                          <p className="font-bold text-sm text-[#070B14]">
                             {ref.referredBusinessName}
                           </p>
-                          <p className="text-xs text-[#64748B]">
-                            Code <span className="font-mono">{ref.referralCode}</span> · Quote
-                            submitted {ref.createdAt}
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Submitted {ref.createdAt} · Code{' '}
+                            <span className="font-mono font-semibold text-[#070B14]">
+                              {ref.referralCode}
+                            </span>
                           </p>
-                          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                              1. Quote w/ Code ✓
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded border font-semibold ${
-                                ref.signedUp
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-slate-100 text-slate-500 border-slate-200'
-                              }`}
-                            >
-                              2. Signed Up {ref.signedUp ? '✓' : '· Pending'}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded border font-semibold ${
-                                ref.buildAccepted
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-slate-100 text-slate-500 border-slate-200'
-                              }`}
-                            >
-                              3. Build Accepted {ref.buildAccepted ? '✓' : '· Pending'}
-                            </span>
-                          </div>
                         </div>
 
-                        <div className="shrink-0">
-                          {ref.status === 'build_accepted' ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Free Month Unlocked</span>
-                            </span>
-                          ) : ref.status === 'signed_up' ? (
-                            <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-50 text-[#1D4ED8] border border-blue-200 text-xs font-semibold">
-                              Signed Up · Awaiting Build Acceptance
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
-                              Quote Submitted · Awaiting Signup
-                            </span>
-                          )}
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                          <span className="px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800">
+                            ✓ Quote Submitted
+                          </span>
+                          <span
+                            className={`px-2.5 py-1 rounded-md border ${
+                              ref.signedUp
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-slate-50 border-slate-200 text-slate-400'
+                            }`}
+                          >
+                            {ref.signedUp ? '✓ Signed Up' : '○ Awaiting Signup'}
+                          </span>
+                          <span
+                            className={`px-2.5 py-1 rounded-md border ${
+                              ref.buildAccepted
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-amber-50 border-amber-200 text-amber-800'
+                            }`}
+                          >
+                            {ref.buildAccepted
+                              ? '✓ Build Accepted (Coupon Issued)'
+                              : '○ Awaiting Build Acceptance'}
+                          </span>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
         </main>
       </div>
 
-      {/* NEW JOB BOOKING MODAL */}
-      {newJobOpen && (
+      {/* DELIVERABLE LIGHTBOX PREVIEW MODAL */}
+      {previewItem && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="new-job-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B14]/80 backdrop-blur-sm overflow-y-auto"
+          aria-labelledby="deliverable-preview-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B14]/85 backdrop-blur-sm"
         >
-          <form
-            onSubmit={handleCreateJobSubmit}
-            noValidate
-            className="w-full max-w-lg bg-white rounded-2xl border border-[#DCE4F0] shadow-2xl overflow-hidden my-8"
-          >
-            <div className="px-6 py-4 bg-[#070B14] text-white flex items-center justify-between border-b border-[#1E293B]">
-              <h2 id="new-job-title" className="font-display font-bold text-lg text-white">
-                Add Client Booking
-              </h2>
+          <div className="w-full max-w-3xl max-h-[90vh] bg-white rounded-2xl border border-[#DCE4F0] shadow-2xl overflow-hidden flex flex-col">
+            <div className="shrink-0 px-5 py-4 bg-[#070B14] text-white flex items-center justify-between gap-3 border-b border-[#1E293B]">
+              <div className="min-w-0">
+                <h2
+                  id="deliverable-preview-title"
+                  className="font-display font-bold text-base text-white truncate"
+                >
+                  {previewItem.title}
+                </h2>
+                <p className="text-[11px] font-mono text-slate-400 truncate">
+                  {previewItem.fileName} · {formatFileSize(previewItem.fileSizeBytes)} · Uploaded{' '}
+                  {previewItem.createdAt}
+                </p>
+              </div>
               <button
                 type="button"
-                aria-label="Close new job dialog"
-                onClick={() => setNewJobOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                aria-label="Close file preview"
+                onClick={() => setPreviewItem(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              {jobFormError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs"
-                >
-                  {jobFormError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label
-                    htmlFor="job-cust"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Customer Name *
-                  </label>
-                  <input
-                    id="job-cust"
-                    type="text"
-                    required
-                    value={jobCustomer}
-                    onChange={(e) => setJobCustomer(e.target.value)}
-                    placeholder="Jordan Mills"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="job-phone"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Customer Phone *
-                  </label>
-                  <input
-                    id="job-phone"
-                    type="text"
-                    required
-                    value={jobPhone}
-                    onChange={(e) => setJobPhone(e.target.value)}
-                    placeholder="(801) 555-0199"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="job-vehicle"
-                  className="block text-xs font-semibold text-[#070B14] mb-1"
-                >
-                  Service Scope / Job Spec *
-                </label>
-                <input
-                  id="job-vehicle"
-                  type="text"
-                  required
-                  value={jobVehicle}
-                  onChange={(e) => setJobVehicle(e.target.value)}
-                  placeholder="e.g., Full Color Treatment, 2021 F-150 V8, or 2-Hr Strategy Audit"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <label
-                    htmlFor="job-tier"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Service Package
-                  </label>
-                  <select
-                    id="job-tier"
-                    value={jobTier}
-                    onChange={(e) => setJobTier(e.target.value as 'basic' | 'full')}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  >
-                    <option value="basic">
-                      {engine.basicName} (${engine.basicPrice})
-                    </option>
-                    <option value="full">
-                      {engine.fullName} (${engine.fullPrice})
-                    </option>
-                  </select>
-                </div>
-                <div>
-                  <label
-                    htmlFor="job-addon"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Spec / Parts Add-On ($)
-                  </label>
-                  <input
-                    id="job-addon"
-                    type="number"
-                    min={0}
-                    value={jobAddOn}
-                    onChange={(e) => setJobAddOn(Number(e.target.value))}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label
-                    htmlFor="job-miles"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Distance (mi)
-                  </label>
-                  <input
-                    id="job-miles"
-                    type="number"
-                    min={0}
-                    max={engine.maxMiles}
-                    value={jobMiles}
-                    onChange={(e) => setJobMiles(Number(e.target.value))}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="job-date"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Date
-                  </label>
-                  <input
-                    id="job-date"
-                    type="date"
-                    value={jobDate}
-                    onChange={(e) => setJobDate(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-xs font-mono text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="job-slot"
-                    className="block text-xs font-semibold text-[#070B14] mb-1"
-                  >
-                    Time Block (1-Hr / 2-Hr)
-                  </label>
-                  <select
-                    id="job-slot"
-                    value={jobSlot}
-                    onChange={(e) => setJobSlot(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-xs font-mono text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                  >
-                    <optgroup label="1-Hour Blocks">
-                      {TIME_SLOTS_BY_BLOCK[60].map((s) => (
-                        <option key={s.time} value={s.time}>
-                          {s.time}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="2-Hour Blocks">
-                      {TIME_SLOTS_BY_BLOCK[120].map((s) => (
-                        <option key={s.time} value={s.time}>
-                          {s.time}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] flex items-center justify-between text-xs">
-                <span className="text-[#475569]">
-                  Auto Travel Fee ({newJobQuote.billableMiles} billable mi):{' '}
-                  <strong className="text-[#2563EB] font-mono">
-                    +{formatCurrency(newJobQuote.travelFee)}
-                  </strong>
-                </span>
-                <span className="font-mono tabular-nums text-base font-bold text-[#070B14]">
-                  Total: {formatCurrency(newJobQuote.total)}
-                </span>
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setNewJobOpen(false)}
-                  className="px-4 py-2.5 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#CBD5E1] text-xs font-semibold text-[#070B14]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs"
-                >
-                  Lock Slot &amp; Save Job
-                </button>
-              </div>
+            <div className="flex-1 overflow-y-auto bg-[#0F172A] p-6 flex items-center justify-center">
+              <img
+                src={previewItem.fileUrl}
+                alt={previewItem.title}
+                className="max-w-full max-h-[60vh] object-contain rounded-xl shadow-lg"
+              />
             </div>
-          </form>
-        </div>
-      )}
 
-      {/* 2-WAY QUOTE ADJUSTMENT MODAL */}
-      {adjustingJob && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="adjust-quote-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B14]/80 backdrop-blur-sm"
-        >
-          <form
-            onSubmit={handleSaveAdjustment}
-            className="w-full max-w-md bg-white rounded-2xl border border-[#DCE4F0] shadow-2xl overflow-hidden"
-          >
-            <div className="px-6 py-4 bg-[#070B14] text-white flex items-center justify-between border-b border-[#1E293B]">
-              <h2 id="adjust-quote-title" className="font-display font-bold text-lg text-white">
-                Send 2-Way Quote Update
-              </h2>
-              <button
-                type="button"
-                aria-label="Close quote update dialog"
-                onClick={() => setAdjustingJob(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+            <div className="shrink-0 px-5 py-4 bg-white border-t border-[#DCE4F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-slate-600">{previewItem.notes || 'Delivered by ADD Team'}</p>
+              <a
+                href={`${previewItem.fileUrl}?download=1&name=${encodeURIComponent(previewItem.fileName)}`}
+                download={previewItem.fileName}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0"
               >
-                <X className="w-5 h-5" />
-              </button>
+                <Download className="w-4 h-4" />
+                <span>Download Original File</span>
+              </a>
             </div>
-
-            <div className="p-6 space-y-4">
-              <p className="text-xs text-[#64748B]">
-                Adjust parts/spec add-on for{' '}
-                <strong className="text-[#070B14]">{adjustingJob.customerName}</strong> (
-                {adjustingJob.vehicleOrJob}).
-              </p>
-
-              <div>
-                <label
-                  htmlFor="adjust-addon"
-                  className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                >
-                  Parts / Spec Add-On Amount ($)
-                </label>
-                <input
-                  id="adjust-addon"
-                  type="number"
-                  min={0}
-                  value={adjustAddOn}
-                  onChange={(e) => setAdjustAddOn(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm font-mono tabular-nums text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="adjust-note"
-                  className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                >
-                  Reason Shown to Customer
-                </label>
-                <textarea
-                  id="adjust-note"
-                  rows={3}
-                  value={adjustNote}
-                  onChange={(e) => setAdjustNote(e.target.value)}
-                  placeholder="e.g., Added $25 heavy-duty skid plate removal and extra quart of synthetic oil."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-sm text-[#070B14] focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div className="flex items-center justify-between text-xs pt-1">
-                <span className="text-[#64748B]">Updated Customer Total</span>
-                <span className="font-mono tabular-nums text-lg font-bold text-[#2563EB]">
-                  {formatCurrency(
-                    adjustingJob.basePrice + (Number(adjustAddOn) || 0) + adjustingJob.travelFee
-                  )}
-                </span>
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAdjustingJob(null)}
-                  className="px-4 py-2.5 rounded-lg bg-[#F4F7FB] hover:bg-slate-200 border border-[#CBD5E1] text-xs font-semibold text-[#070B14]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs"
-                >
-                  Send 2-Way Quote
-                </button>
-              </div>
-            </div>
-          </form>
+          </div>
         </div>
       )}
     </div>

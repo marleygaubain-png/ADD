@@ -11,11 +11,15 @@ import {
 } from './rewards';
 import type { MaintenanceCoupon, ReferralRecord, SubscriptionRecord } from '../types';
 
-test('generateClientReferralCode creates clean deterministic referral codes', () => {
-  const code = generateClientReferralCode('Apex Auto Care (Demo)', 'demo_client_01');
-  assert.equal(code, 'ADD-APEXAU-NT01');
-  assert.equal(isValidReferralCodeFormat(code), true);
-  assert.equal(normalizeReferralCode('  add-apex-01! '), 'ADD-APEX-01');
+test('generateClientReferralCode creates XX#### code from first/last initials and last 4 phone digits', () => {
+  assert.equal(generateClientReferralCode('Marley Aubain', '(801) 555-1900'), 'MA1900');
+  assert.equal(generateClientReferralCode('Alex Mercer', '801-555-4821'), 'AM4821');
+  assert.equal(generateClientReferralCode('Jordan', '+1 (385) 555-7742'), 'JO7742');
+  // Deterministic 4-digit fallback when phone is not provided yet
+  const fallbackCode = generateClientReferralCode('Alex Mercer', '', 'demo_client_01');
+  assert.match(fallbackCode, /^AM\d{4}$/);
+  assert.equal(isValidReferralCodeFormat('MA1900'), true);
+  assert.equal(normalizeReferralCode('  ma1900! '), 'MA1900');
   assert.equal(isValidReferralCodeFormat('ab'), false);
 });
 

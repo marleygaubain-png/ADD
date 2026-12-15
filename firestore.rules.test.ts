@@ -61,4 +61,8 @@ test('Firestore rules block Dirty Dozen attack classes', () => {
   assert.match(rules, /match \/coupons\/\{couponId\}[\s\S]*?allow create:\s*if isAdmin\(\)/);
   assert.match(rules, /match \/coupons\/\{couponId\}[\s\S]*?existing\(\)\.status == 'available'/);
   assert.match(rules, /match \/coupons\/\{couponId\}[\s\S]*?incoming\(\)\.status == 'redeemed'/);
+  // 12. Client deliverables restrict creation/update/delete to admin and enforce owner-scoped reads
+  assert.match(rules, /match \/deliverables\/\{deliverableId\}[\s\S]*?allow create:\s*if isAdmin\(\)/);
+  assert.match(rules, /match \/deliverables\/\{deliverableId\}[\s\S]*?allow list:\s*if isSignedIn\(\) && \(resource\.data\.ownerId == request\.auth\.uid \|\| isAdmin\(\)\);/);
+  assert.match(rules, /match \/deliverables\/\{deliverableId\}[\s\S]*?allow delete:\s*if isAdmin\(\)/);
 });
