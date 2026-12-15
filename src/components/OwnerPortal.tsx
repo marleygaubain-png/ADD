@@ -44,10 +44,16 @@ import {
   getDeliverableCategoryLabel,
   isPreviewableImageMime,
 } from '../lib/deliverables';
+import {
+  BUILD_PIPELINE_STAGES,
+  INCLUDED_DOMAIN_MAX_ANNUAL,
+  getBuildStageDisplay,
+} from '../lib/contract';
 import { BusinessSiteWorkspace } from './BusinessSiteWorkspace';
 import type {
   AddonId,
   AgencyClient,
+  BuildPipelineStage,
   ClientBuildStatus,
   ClientDeliverable,
   ClientSiteContent,
@@ -191,6 +197,12 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
   const [uploadingDeliverable, setUploadingDeliverable] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [deliverableFilterClient, setDeliverableFilterClient] = useState<string>('all');
+
+  // Per-business live build pipeline controls state
+  const [buildStageDrafts, setBuildStageDrafts] = useState<Record<string, BuildPipelineStage>>({});
+  const [queuePosDrafts, setQueuePosDrafts] = useState<Record<string, string>>({});
+  const [buildNoteDrafts, setBuildNoteDrafts] = useState<Record<string, string>>({});
+  const [buildBusyId, setBuildBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/owner/status')
@@ -521,15 +533,20 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
     }
   };
 
-  const handleSendTwelveMonthContract = async (leadId: string) => {
+  const handleSendContractInvite = async (leadId: string) => {
     if (!token) return;
     const res = await fetch(`/api/owner/leads/${leadId}/send-contract`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       await fetchOverview(token);
-      showNotice('Automated 12-Month Digital Contract generated & sent for e-signature!');
+      showNotice(
+        'Contract, Required Autopay ($150 non-refundable down) & Client Portal Login invite sent! Copy or open the invite link to review.'
+      );
+    } else {
+      showNotice(data.error || 'Unable to send contract invite.');
     }
   };
 
@@ -577,25 +594,72 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
 
   const handleCentralAcceptAction = async (
     clientId: string,
-    action: 'accept_customer' | 'accept_build'
+    action: 'accept_customer' | 'accept_build',
+    queuePosition?: number
   ) => {
     if (!token) return;
-    const res = await fetch(`/api/owner/clients/${clientId}/accept`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ action }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      await fetchOverview(token);
-      showNotice(
-        action === 'accept_build'
-          ? `Site build accepted & launched LIVE for ${data.client.businessName}!`
-          : `Customer accepted for ${data.client.businessName}!`
-      );
+    setBuildBusyId(clientId);
+    try {
+      const res = await fetch(`/api/owner/clients/${clientId}/accept`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action, queuePosition }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        await fetchOverview(token);
+        showNotice(
+          action === 'accept_build'
+            ? `Build ACCEPTED for ${data.client.businessName}! Placed in Queue #${
+                data.client.queuePosition || 1
+              } — you can now update all 5 live build stages.`
+            : `Customer accepted for ${data.client.businessName}!`
+        );
+      } else {
+        showNotice(data.error || 'Could not update approval.');
+      }
+    } finally {
+      setBuildBusyId(null);
+    }
+  };
+
+  const handleUpdateBuildPipeline = async (
+    clientId: string,
+    stage: BuildPipelineStage,
+    queuePosRaw?: string,
+    noteRaw?: string
+  ) => {
+    if (!token) return;
+    setBuildBusyId(clientId);
+    try {
+      const queuePosition = queuePosRaw ? Math.max(1, parseInt(queuePosRaw, 10) || 1) : 1;
+      const res = await fetch(`/api/owner/clients/${clientId}/build-status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          buildStage: stage,
+          queuePosition,
+          note: (noteRaw || '').trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setBuildNoteDrafts((prev) => ({ ...prev, [clientId]: '' }));
+        await fetchOverview(token);
+        showNotice(
+          `Updated ${data.client.businessName} live build status → ${data.buildStatus?.label || stage}`
+        );
+      } else {
+        showNotice(data.error || 'Could not update build status.');
+      }
+    } finally {
+      setBuildBusyId(null);
     }
   };
 
@@ -1274,10 +1338,26 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                     const mediaCount = sc?.media?.length ?? 0;
                     const serviceCount = sc?.services?.length ?? 0;
                     const delivCount = deliverables.filter((d) => d.clientId === client.id).length;
+                    const stageInfo = getBuildStageDisplay({
+                      buildAccepted: client.buildAccepted,
+                      buildStage: client.buildStage,
+                      queuePosition: client.queuePosition,
+                    });
+                    const selectedStage: BuildPipelineStage =
+                      buildStageDrafts[client.id] ||
+                      (client.buildStage && client.buildStage !== 'awaiting_acceptance'
+                        ? client.buildStage
+                        : 'queued');
+                    const queueDraft =
+                      queuePosDrafts[client.id] ?? String(client.queuePosition || 1);
+                    const noteDraft = buildNoteDrafts[client.id] ?? '';
+                    const isBusy = buildBusyId === client.id;
+
                     return (
                       <div
                         key={client.id}
-                        className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-5"
+                        data-testid={`owner-business-card-${client.id}`}
+                        className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4"
                       >
                         <div className="space-y-3">
                           <div className="flex items-start justify-between gap-3">
@@ -1291,52 +1371,205 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                                     Flagship
                                   </span>
                                 )}
+                                <span
+                                  data-testid={`business-stage-badge-${client.id}`}
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
+                                    stageInfo.stage === 'published'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : stageInfo.isAccepted
+                                      ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {stageInfo.label}
+                                </span>
                               </div>
                               <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
                                 <Globe className="w-3.5 h-3.5 text-[#2563EB]" />
                                 {client.domain} · {client.city}
                               </p>
                             </div>
-                            <select
-                              aria-label={`Status for ${client.businessName}`}
-                              value={client.status}
-                              onChange={(e) =>
-                                handleUpdateClientStatus(
-                                  client.id,
-                                  e.target.value as ClientBuildStatus
-                                )
-                              }
-                              className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[#070B14]"
-                            >
-                              <option value="onboarding">Onboarding</option>
-                              <option value="building">Building</option>
-                              <option value="live">Live</option>
-                              <option value="paused">Paused</option>
-                            </select>
                           </div>
 
+                          {/* Onboarding & Autopay Badges */}
+                          <div className="flex flex-wrap gap-1.5 text-[11px]">
+                            <span
+                              className={`px-2 py-0.5 rounded-lg border font-semibold ${
+                                client.contractStatus === 'signed'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              Contract: {client.contractStatus === 'signed' ? 'Signed' : 'Pending'}
+                            </span>
+                            {client.autopayEnabled && (
+                              <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-[#2563EB] border border-blue-200 font-semibold">
+                                Autopay: {client.cardBrand || 'Card'} •••• {client.cardLast4 || '4242'}
+                              </span>
+                            )}
+                            {client.portalAccessUnlocked && (
+                              <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
+                                Portal Unlocked
+                              </span>
+                            )}
+                            {client.domainApiBillingAuthorized && (
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                                URL ≤${client.domainAllowanceAnnual || INCLUDED_DOMAIN_MAX_ANNUAL}/yr + API Auth
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Build Acceptance & 5-Stage Live Status Controls */}
+                          {!client.buildAccepted ? (
+                            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5">
+                              <p className="text-xs font-bold text-amber-950">
+                                Step 4: Accept Build to Unlock Live 5-Stage Status Tracker
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="text-[11px] font-semibold text-amber-900 flex items-center gap-1.5">
+                                  Initial Queue #
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={queueDraft}
+                                    onChange={(e) =>
+                                      setQueuePosDrafts((prev) => ({
+                                        ...prev,
+                                        [client.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-16 px-2 py-1 rounded-lg border border-amber-300 bg-white text-xs font-mono text-[#070B14]"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  data-testid={`accept-build-btn-${client.id}`}
+                                  onClick={() =>
+                                    handleCentralAcceptAction(
+                                      client.id,
+                                      'accept_build',
+                                      Math.max(1, parseInt(queueDraft, 10) || 1)
+                                    )
+                                  }
+                                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  {isBusy ? 'Accepting...' : 'Accept Build & Unlock Status Pipeline'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              data-testid={`build-status-panel-${client.id}`}
+                              className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                                  Live Client Build Status Updater
+                                </p>
+                                <span className="text-[10px] font-mono text-slate-500">
+                                  Step {stageInfo.stepIndex}/5
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                <select
+                                  aria-label={`Build stage for ${client.businessName}`}
+                                  data-testid={`build-stage-select-${client.id}`}
+                                  value={selectedStage}
+                                  onChange={(e) =>
+                                    setBuildStageDrafts((prev) => ({
+                                      ...prev,
+                                      [client.id]: e.target.value as BuildPipelineStage,
+                                    }))
+                                  }
+                                  className={`${
+                                    selectedStage === 'queued' ? 'sm:col-span-8' : 'sm:col-span-12'
+                                  } px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-[#070B14]`}
+                                >
+                                  {BUILD_PIPELINE_STAGES.map((st) => (
+                                    <option key={st.id} value={st.id}>
+                                      {st.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                {selectedStage === 'queued' && (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    data-testid={`queue-position-input-${client.id}`}
+                                    aria-label="Queue position"
+                                    placeholder="Queue #"
+                                    value={queueDraft}
+                                    onChange={(e) =>
+                                      setQueuePosDrafts((prev) => ({
+                                        ...prev,
+                                        [client.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="sm:col-span-4 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono text-[#070B14]"
+                                  />
+                                )}
+                              </div>
+                              <div className="flex gap-2">
+                                <input
+                                  type="text"
+                                  data-testid={`build-status-note-${client.id}`}
+                                  placeholder="Optional live update note shown in client portal..."
+                                  value={noteDraft}
+                                  onChange={(e) =>
+                                    setBuildNoteDrafts((prev) => ({
+                                      ...prev,
+                                      [client.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="flex-1 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-[#070B14]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  data-testid={`save-build-status-btn-${client.id}`}
+                                  onClick={() =>
+                                    handleUpdateBuildPipeline(
+                                      client.id,
+                                      selectedStage,
+                                      queueDraft,
+                                      noteDraft
+                                    )
+                                  }
+                                  className="px-3.5 py-1.5 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                                >
+                                  {isBusy ? 'Saving...' : 'Update Status'}
+                                </button>
+                              </div>
+                              {client.buildStatusNote && (
+                                <p className="text-[11px] text-slate-600">
+                                  Latest note: <em>{client.buildStatusNote}</em>
+                                </p>
+                              )}
+                            </div>
+                          )}
+
                           <div className="grid grid-cols-3 gap-2.5 text-center">
-                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                               <p className="text-[10px] text-slate-500 font-semibold">Services</p>
                               <p className="text-sm font-mono font-extrabold text-[#070B14]">
                                 {serviceCount}
                               </p>
                             </div>
-                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                               <p className="text-[10px] text-slate-500 font-semibold">Site Media</p>
                               <p className="text-sm font-mono font-extrabold text-[#2563EB]">
                                 {mediaCount}
                               </p>
                             </div>
-                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                               <p className="text-[10px] text-slate-500 font-semibold">Vault Files</p>
                               <p className="text-sm font-mono font-extrabold text-emerald-700">
                                 {delivCount}
                               </p>
                             </div>
                           </div>
-
-                          <p className="text-xs text-slate-600 line-clamp-2">{client.notes}</p>
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
@@ -1734,41 +1967,50 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                             >
                               <Send className="w-3.5 h-3.5" />
-                              {sendingQuote ? 'Sending...' : 'Send Quote & Proposal Email'}
+                              {sendingQuote ? 'Sending...' : 'Save & Email Quote Summary'}
                             </button>
-                            {quotePlanId === 'growth_plan' && (
-                              <button
-                                type="button"
-                                data-testid="send-12mo-contract-btn"
-                                onClick={() => handleSendTwelveMonthContract(selectedLead.id)}
-                                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-                              >
-                                <FileSignature className="w-3.5 h-3.5 text-sky-400" />
-                                Send Automated 12-Mo E-Sign Contract
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              data-testid="send-contract-invite-btn"
+                              onClick={() => handleSendContractInvite(selectedLead.id)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                            >
+                              <FileSignature className="w-3.5 h-3.5 text-sky-400" />
+                              Send Contract, Autopay &amp; Login Invite
+                            </button>
                           </div>
+                          <p className="text-[11px] text-slate-500">
+                            When the customer has no remaining questions, click{' '}
+                            <strong>Send Contract, Autopay &amp; Login Invite</strong> to email them
+                            the private onboarding link explaining required Autopay, non-refundable
+                            initial down payment, included URL (up to ${INCLUDED_DOMAIN_MAX_ANNUAL}/yr)
+                            with domain renewal / API billing authorization, and Client Portal login
+                            creation.
+                          </p>
                         </form>
                       </div>
 
-                      {/* Inquiry Communication Log & Direct Email Reply */}
+                      {/* Inquiry Communication Log & Direct Q&A Reply */}
                       <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
                         <h4 className="text-sm font-extrabold text-[#070B14] flex items-center gap-2">
                           <Mail className="w-4 h-4 text-[#2563EB]" />
-                          Inquiry &amp; Quote Communications ({selectedLead.communications?.length || 0})
+                          Step 2: Reply to Questions &amp; Communication Log (
+                          {selectedLead.communications?.length || 0})
                         </h4>
 
                         <form onSubmit={handleSendLeadCommunication} className="space-y-2.5 p-4 rounded-2xl bg-slate-50 border border-slate-200">
                           <input
                             type="text"
-                            placeholder="Follow-up email subject..."
+                            data-testid="lead-comm-subject"
+                            placeholder="Reply subject (e.g. Answers to your project questions)..."
                             value={commSubject}
                             onChange={(e) => setCommSubject(e.target.value)}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
                           />
                           <textarea
                             rows={2}
-                            placeholder="Write follow-up question or quote update to this lead..."
+                            data-testid="lead-comm-body"
+                            placeholder="Reply with answers to any questions before sending the contract, autopay & login invite..."
                             value={commBody}
                             onChange={(e) => setCommBody(e.target.value)}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
@@ -1776,11 +2018,12 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                           <div className="flex justify-end">
                             <button
                               type="submit"
+                              data-testid="lead-comm-send-btn"
                               disabled={sendingComm || !commSubject.trim() || !commBody.trim()}
                               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                             >
                               <Send className="w-3.5 h-3.5" />
-                              Send Communication
+                              Send Q&amp;A Reply
                             </button>
                           </div>
                         </form>

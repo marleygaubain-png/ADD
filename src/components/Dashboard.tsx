@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   CalendarClock,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   CreditCard,
   Download,
@@ -14,14 +16,17 @@ import {
   FileText,
   FolderDown,
   Gift,
+  Globe,
   LayoutDashboard,
   Link2,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
   PackagePlus,
   Phone,
   RefreshCw,
+  Rocket,
   Send,
   ShieldCheck,
   Sparkles,
@@ -40,7 +45,13 @@ import {
   POST_CONTRACT_MAINTENANCE_RATE,
   formatCurrency,
 } from '../lib/pricing';
-import { computeContractProgress } from '../lib/contract';
+import {
+  BUILD_PIPELINE_STAGES,
+  INCLUDED_DOMAIN_MAX_ANNUAL,
+  calculateEarlyCancellationPayoff,
+  computeContractProgress,
+  getBuildStageDisplay,
+} from '../lib/contract';
 import {
   DELIVERABLE_CATEGORIES,
   DELIVERABLE_CATEGORY_MAP,
@@ -56,11 +67,14 @@ import {
 } from '../lib/rewards';
 import type {
   AddonId,
+  AgencyClient,
   ClientDeliverable,
+  ClientPortalBuildStatus,
   DashboardTab,
   DeliverableCategory,
   DigitalContract,
   DirectMessage,
+  EarlyCancellationPayoffSummary,
   InvoiceRecord,
   MaintenanceCoupon,
   PlanId,
@@ -74,6 +88,9 @@ interface DashboardProps {
   activeTab: DashboardTab;
   onChangeTab: (tab: DashboardTab) => void;
   businessName: string;
+  clientAccount?: AgencyClient | null;
+  buildStatus?: ClientPortalBuildStatus | null;
+  earlyPayoff?: EarlyCancellationPayoffSummary | null;
   subscription: SubscriptionRecord | null;
   invoices: InvoiceRecord[];
   deliverables: ClientDeliverable[];
@@ -86,6 +103,8 @@ interface DashboardProps {
   onRefreshRewards: () => Promise<void>;
   onRefreshDeliverables: () => Promise<void>;
   onRefreshMessages: () => Promise<void>;
+  onRefreshClientPortal?: () => Promise<void>;
+  onEarlyCancelContract?: (confirmFullBalancePayoff: boolean) => Promise<void>;
   onSendClientMessage: (body: string) => Promise<void>;
   onOpenProposal: (token: string) => void;
   onUpdateProfileAndPhone: (params: {
@@ -110,6 +129,9 @@ export function Dashboard({
   activeTab,
   onChangeTab,
   businessName,
+  clientAccount,
+  buildStatus,
+  earlyPayoff,
   subscription,
   invoices,
   deliverables,
@@ -122,6 +144,8 @@ export function Dashboard({
   onRefreshRewards,
   onRefreshDeliverables,
   onRefreshMessages,
+  onRefreshClientPortal,
+  onEarlyCancelContract,
   onSendClientMessage,
   onOpenProposal,
   onUpdateProfileAndPhone,
@@ -134,6 +158,12 @@ export function Dashboard({
 }: DashboardProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Build status refresh & early cancellation payoff state
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [showEarlyPayoffPanel, setShowEarlyPayoffPanel] = useState(false);
+  const [confirmEarlyPayoff, setConfirmEarlyPayoff] = useState(false);
+  const [processingEarlyCancel, setProcessingEarlyCancel] = useState(false);
 
   // Deliverables filter & lightbox preview
   const [categoryFilter, setCategoryFilter] = useState<DeliverableCategory | 'all'>('all');
@@ -161,6 +191,43 @@ export function Dashboard({
   };
 
   const contract = useMemo(() => computeContractProgress(subscription), [subscription]);
+  const resolvedBuildStatus: ClientPortalBuildStatus = useMemo(() => {
+    if (buildStatus) return buildStatus;
+    const fallback = getBuildStageDisplay({
+      buildAccepted: clientAccount?.buildAccepted,
+      buildStage: clientAccount?.buildStage,
+      queuePosition: clientAccount?.queuePosition,
+    });
+    const stageMeta = BUILD_PIPELINE_STAGES.find((s) => s.id === fallback.stage);
+    return {
+      stage: fallback.stage,
+      stepIndex: fallback.stepIndex,
+      label: fallback.label,
+      shortLabel: stageMeta?.shortLabel || fallback.label,
+      detail: fallback.detail,
+      isAccepted: fallback.isAccepted,
+      queuePosition: clientAccount?.queuePosition,
+    };
+  }, [buildStatus, clientAccount?.buildAccepted, clientAccount?.buildStage, clientAccount?.queuePosition]);
+
+  const resolvedEarlyPayoff: EarlyCancellationPayoffSummary = useMemo(() => {
+    if (earlyPayoff) return earlyPayoff;
+    const calc = calculateEarlyCancellationPayoff(subscription);
+    return {
+      isTwelveMonthContract: calc.hasContract,
+      isComplete: calc.isComplete,
+      totalMonths: calc.totalMonths,
+      monthsPaid: calc.monthsPaid,
+      remainingMonths: calc.remainingMonths,
+      monthlyRate: calc.monthlyRate,
+      totalContractValue: calc.totalContractAmount,
+      amountPaidTowardContract: calc.amountPaidSoFar,
+      remainingBalance: calc.remainingBalance,
+      requiresFullPayoff: calc.requiresFullPayoff,
+      canCancelMaintenanceAnytime: calc.canCancelMaintenanceAnytime,
+      summaryText: calc.summary,
+    };
+  }, [earlyPayoff, subscription]);
   const rewardsSummary = useMemo(
     () => computeRewardsSummary(referrals, coupons),
     [referrals, coupons]
@@ -525,9 +592,144 @@ export function Dashboard({
             </div>
           )}
 
-          {/* TAB 1: CONTRACT & OVERVIEW */}
+          {/* TAB 1: CONTRACT, LIVE BUILD STATUS & OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
+              {/* Live 5-Stage Website Build Status Tracker */}
+              <div
+                data-testid="client-build-status-tracker"
+                className="card-light rounded-2xl border-2 border-[#070B14] overflow-hidden shadow-sm"
+              >
+                <div className="px-6 py-4 bg-[#070B14] text-white flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Rocket className="w-5 h-5 text-[#38BDF8]" />
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#38BDF8]">
+                        Live Website Build Status
+                      </p>
+                      <h2
+                        data-testid="client-build-stage-label"
+                        className="font-display font-extrabold text-lg text-white"
+                      >
+                        {resolvedBuildStatus.label}
+                      </h2>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                        resolvedBuildStatus.stage === 'published'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                          : resolvedBuildStatus.isAccepted
+                          ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                          : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                      }`}
+                    >
+                      {resolvedBuildStatus.isAccepted
+                        ? `Stage ${resolvedBuildStatus.stepIndex} of 5`
+                        : 'Pending Build Acceptance'}
+                    </span>
+                    {onRefreshClientPortal && (
+                      <button
+                        type="button"
+                        data-testid="refresh-build-status-btn"
+                        disabled={refreshingStatus}
+                        onClick={async () => {
+                          setRefreshingStatus(true);
+                          try {
+                            await onRefreshClientPortal();
+                            showToast('Synced latest live build status from Aubain Design & Digital.');
+                          } finally {
+                            setRefreshingStatus(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-6 space-y-5 bg-white">
+                  {!resolvedBuildStatus.isAccepted ? (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-amber-950">
+                      <Clock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs leading-relaxed">
+                        <p className="font-extrabold text-sm">
+                          Awaiting Owner Build Acceptance
+                        </p>
+                        <p>
+                          Your signed contract, Autopay setup, and Client Portal login are complete.
+                          As soon as Marley marks your build as <strong>Accepted</strong> in the
+                          Owner Portal, your live queue position and all 5 build stages will unlock
+                          below.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                      {BUILD_PIPELINE_STAGES.map((st, idx) => {
+                        const stepNumber = idx + 1;
+                        const isCompleted = resolvedBuildStatus.stepIndex > stepNumber;
+                        const isCurrent = resolvedBuildStatus.stepIndex === stepNumber;
+                        const stepLabel =
+                          st.id === 'queued' && resolvedBuildStatus.queuePosition
+                            ? `Queue #${resolvedBuildStatus.queuePosition}`
+                            : st.shortLabel;
+                        return (
+                          <div
+                            key={st.id}
+                            className={`p-3 rounded-xl border text-xs transition-colors ${
+                              isCurrent
+                                ? 'bg-[#070B14] text-white border-[#070B14] shadow-sm'
+                                : isCompleted
+                                ? 'bg-emerald-50 text-emerald-950 border-emerald-200'
+                                : 'bg-[#F4F7FB] text-slate-500 border-[#DCE4F0]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span
+                                className={`font-mono text-[10px] font-bold ${
+                                  isCurrent
+                                    ? 'text-[#38BDF8]'
+                                    : isCompleted
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                STEP {stepNumber}
+                              </span>
+                              {isCompleted && (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              )}
+                              {isCurrent && <Sparkles className="w-3.5 h-3.5 text-[#38BDF8]" />}
+                            </div>
+                            <p className="font-extrabold leading-snug">{stepLabel}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE4F0] text-xs">
+                    <p
+                      data-testid="client-build-status-note"
+                      className="text-slate-700 font-medium"
+                    >
+                      <strong className="text-[#070B14]">Latest Update:</strong>{' '}
+                      {clientAccount?.buildStatusNote || resolvedBuildStatus.detail}
+                    </p>
+                    {clientAccount?.buildStatusUpdatedAt && (
+                      <span className="font-mono text-[11px] text-slate-400">
+                        Updated {clientAccount.buildStatusUpdatedAt}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               {/* Contract & Time Remaining Hero Card */}
               <div
                 data-testid="contract-countdown-card"
@@ -906,38 +1108,192 @@ export function Dashboard({
                           <span className="text-sm text-slate-500">/mo</span>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenGateway(
-                                subscription.planId === 'growth_plan'
-                                  ? 'outright_build'
-                                  : 'growth_plan',
-                                activeAddons
-                              )
-                            }
-                            className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors"
-                          >
-                            Switch / Upgrade Plan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const next = subscription.status === 'active' ? 'canceled' : 'active';
-                              await onToggleSubscriptionStatus(next);
-                              showToast(
-                                next === 'canceled'
-                                  ? 'Subscription canceled. No future recurring charges will run.'
-                                  : 'Subscription reactivated.'
-                              );
-                            }}
-                            className="px-4 py-2 rounded-xl bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-slate-700 font-bold text-xs transition-colors"
-                          >
-                            {subscription.status === 'active' ? 'Cancel Plan' : 'Resume Plan'}
-                          </button>
+                          {resolvedEarlyPayoff.requiresFullPayoff && subscription.status === 'active' ? (
+                            <button
+                              type="button"
+                              data-testid="early-cancel-contract-btn"
+                              onClick={() => setShowEarlyPayoffPanel((prev) => !prev)}
+                              className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-bold text-xs transition-colors cursor-pointer"
+                            >
+                              {showEarlyPayoffPanel
+                                ? 'Close Early Cancellation'
+                                : 'Early Contract Cancellation (Full Balance Due)'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const next =
+                                  subscription.status === 'active' ? 'canceled' : 'active';
+                                await onToggleSubscriptionStatus(next);
+                                showToast(
+                                  next === 'canceled'
+                                    ? 'Subscription canceled. No future recurring charges will run.'
+                                    : 'Subscription reactivated.'
+                                );
+                              }}
+                              className="px-4 py-2 rounded-xl bg-[#F4F7FB] hover:bg-slate-200 border border-[#DCE4F0] text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                            >
+                              {subscription.status === 'active' ? 'Cancel Plan' : 'Resume Plan'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
+
+                    {/* Autopay, Domain Allowance ($50/yr) & API Billing Mandate */}
+                    <div
+                      data-testid="autopay-domain-mandate-card"
+                      className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs"
+                    >
+                      <div className="flex items-start gap-2">
+                        <CreditCard className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-extrabold text-[#070B14]">Required Autopay Active</p>
+                          <p className="text-slate-600 mt-0.5">
+                            {subscription.cardBrand} •••• {subscription.cardLast4} · Initial{' '}
+                            {formatCurrency(subscription.setupFee)} down is non-refundable.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <Globe className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-extrabold text-[#070B14]">
+                            URL Included (Up to ${subscription.domainAllowanceAnnual || INCLUDED_DOMAIN_MAX_ANNUAL}/yr)
+                          </p>
+                          <p className="text-slate-600 mt-0.5">
+                            Initial domain registration covered up to ${INCLUDED_DOMAIN_MAX_ANNUAL}/yr.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <Lock className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-extrabold text-[#070B14]">Renewals &amp; API Billing</p>
+                          <p className="text-slate-600 mt-0.5">
+                            Authorized to bill this same Autopay card for domain renewals &amp; API setup.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Binding 12-Month Early Cancellation Full-Balance Payoff Panel */}
+                    {showEarlyPayoffPanel && resolvedEarlyPayoff.requiresFullPayoff && (
+                      <div
+                        data-testid="early-payoff-panel"
+                        className="p-5 rounded-2xl bg-red-50 border-2 border-red-300 space-y-4"
+                      >
+                        <div className="flex items-start gap-3">
+                          <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <h3 className="font-display font-extrabold text-base text-red-950">
+                              12-Month Contract Early Cancellation — Full Remaining Balance Required
+                            </h3>
+                            <p className="text-xs text-red-900 leading-relaxed">
+                              Per your signed 12-Month Contract, canceling early requires paying the
+                              entire remaining contract balance in full. Website maintenance ($
+                              {MAINTENANCE_MONTHLY_RATE}/mo) can only be canceled freely once the
+                              12-month contract completes or is paid in full.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                          <div className="p-3 rounded-xl bg-white border border-red-200">
+                            <p className="text-slate-500">12-Mo Contract Total</p>
+                            <p className="font-mono font-extrabold text-[#070B14] mt-0.5">
+                              {formatCurrency(resolvedEarlyPayoff.totalContractValue)}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-white border border-red-200">
+                            <p className="text-slate-500">Paid So Far</p>
+                            <p className="font-mono font-extrabold text-emerald-700 mt-0.5">
+                              {formatCurrency(resolvedEarlyPayoff.amountPaidTowardContract)}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-white border border-red-200">
+                            <p className="text-slate-500">Remaining Months</p>
+                            <p className="font-mono font-extrabold text-[#070B14] mt-0.5">
+                              {resolvedEarlyPayoff.remainingMonths} of {resolvedEarlyPayoff.totalMonths}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-red-100 border border-red-300">
+                            <p className="text-red-900 font-bold">Payoff Due in Full</p>
+                            <p
+                              data-testid="early-payoff-amount"
+                              className="font-mono font-extrabold text-lg text-red-950 mt-0.5"
+                            >
+                              {formatCurrency(resolvedEarlyPayoff.remainingBalance)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-red-200 cursor-pointer text-xs text-red-950">
+                          <input
+                            type="checkbox"
+                            data-testid="early-payoff-confirm-checkbox"
+                            checked={confirmEarlyPayoff}
+                            onChange={(e) => setConfirmEarlyPayoff(e.target.checked)}
+                            className="mt-0.5 w-4 h-4 rounded border-red-300 text-red-600 focus:ring-red-600"
+                          />
+                          <span>
+                            I authorize Aubain Design &amp; Digital to charge the full remaining
+                            12-month contract balance of{' '}
+                            <strong>{formatCurrency(resolvedEarlyPayoff.remainingBalance)}</strong>{' '}
+                            to my Autopay card ({subscription.cardBrand} ••••{' '}
+                            {subscription.cardLast4}) to settle and close my contract early.
+                          </span>
+                        </label>
+
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowEarlyPayoffPanel(false);
+                              setConfirmEarlyPayoff(false);
+                            }}
+                            className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                          >
+                            Keep Active Contract
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="confirm-early-payoff-btn"
+                            disabled={!confirmEarlyPayoff || processingEarlyCancel}
+                            onClick={async () => {
+                              if (!onEarlyCancelContract) return;
+                              setProcessingEarlyCancel(true);
+                              try {
+                                await onEarlyCancelContract(true);
+                                setShowEarlyPayoffPanel(false);
+                                setConfirmEarlyPayoff(false);
+                                showToast(
+                                  `12-month contract settled in full (${formatCurrency(
+                                    resolvedEarlyPayoff.remainingBalance
+                                  )} billed to Autopay card).`
+                                );
+                              } catch (err) {
+                                showToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to process early contract payoff.'
+                                );
+                              } finally {
+                                setProcessingEarlyCancel(false);
+                              }
+                            }}
+                            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            {processingEarlyCancel
+                              ? 'Processing Payoff...'
+                              : `Pay ${formatCurrency(
+                                  resolvedEarlyPayoff.remainingBalance
+                                )} in Full & Cancel Contract`}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Contract Duration & Countdown Box */}
                     <div className="p-4 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] space-y-3">
@@ -979,7 +1335,7 @@ export function Dashboard({
                             <div>
                               <span className="text-slate-500 block">Post-Contract Rate</span>
                               <span className="font-mono font-bold text-emerald-700">
-                                ${POST_CONTRACT_MAINTENANCE_RATE}/mo Maintenance (Cancel Anytime)
+                                ${POST_CONTRACT_MAINTENANCE_RATE}/mo Maintenance (Cancel Anytime After Mo 12)
                               </span>
                             </div>
                           </div>
@@ -1099,31 +1455,59 @@ export function Dashboard({
                           ? 'Included in 12-Mo Term'
                           : 'Active (Month 1 Free)'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const enabling = subscription.maintenanceStatus === 'canceled';
-                          await onToggleMaintenance(enabling);
-                          showToast(
-                            enabling
-                              ? subscription.planId === 'outright_build'
-                                ? `Website maintenance enabled ($${MAINTENANCE_MONTHLY_RATE}/mo after free Month 1).`
-                                : `Post-contract $${POST_CONTRACT_MAINTENANCE_RATE}/mo maintenance renewal enabled.`
-                              : 'Website maintenance subscription canceled.'
-                          );
-                        }}
-                        className={`px-4 py-2 rounded-xl font-bold text-xs transition-colors ${
-                          subscription.maintenanceStatus === 'canceled'
-                            ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
-                            : 'bg-[#F4F7FB] hover:bg-red-50 border border-[#DCE4F0] hover:border-red-200 text-slate-700 hover:text-red-700'
-                        }`}
-                      >
-                        {subscription.maintenanceStatus === 'canceled'
-                          ? subscription.planId === 'outright_build'
-                            ? `Enable Maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo)`
-                            : `Enable Post-Contract ($${POST_CONTRACT_MAINTENANCE_RATE}/mo)`
-                          : 'Cancel Maintenance Subscription'}
-                      </button>
+                      {!resolvedEarlyPayoff.canCancelMaintenanceAnytime &&
+                      subscription.maintenanceStatus !== 'canceled' ? (
+                        <div className="sm:text-right space-y-1">
+                          <button
+                            type="button"
+                            disabled
+                            data-testid="maintenance-cancel-locked"
+                            className="px-4 py-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-400 font-bold text-xs inline-flex items-center gap-1.5 cursor-not-allowed"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>Locked During 12-Mo Contract</span>
+                          </button>
+                          <p className="text-[11px] text-slate-500 max-w-xs">
+                            Cancelable anytime once your 12-month contract finishes on{' '}
+                            {contract.endDateLabel}.
+                          </p>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="toggle-maintenance-btn"
+                          onClick={async () => {
+                            const enabling = subscription.maintenanceStatus === 'canceled';
+                            try {
+                              await onToggleMaintenance(enabling);
+                              showToast(
+                                enabling
+                                  ? subscription.planId === 'outright_build'
+                                    ? `Website maintenance enabled ($${MAINTENANCE_MONTHLY_RATE}/mo after free Month 1).`
+                                    : `Post-contract $${POST_CONTRACT_MAINTENANCE_RATE}/mo maintenance renewal enabled.`
+                                  : 'Website maintenance subscription canceled.'
+                              );
+                            } catch (err) {
+                              showToast(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to update Website Maintenance.'
+                              );
+                            }
+                          }}
+                          className={`px-4 py-2 rounded-xl font-bold text-xs transition-colors cursor-pointer ${
+                            subscription.maintenanceStatus === 'canceled'
+                              ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                              : 'bg-[#F4F7FB] hover:bg-red-50 border border-[#DCE4F0] hover:border-red-200 text-slate-700 hover:text-red-700'
+                          }`}
+                        >
+                          {subscription.maintenanceStatus === 'canceled'
+                            ? subscription.planId === 'outright_build'
+                              ? `Enable Maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo)`
+                              : `Enable Post-Contract ($${POST_CONTRACT_MAINTENANCE_RATE}/mo)`
+                            : 'Cancel Maintenance Subscription'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

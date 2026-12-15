@@ -350,6 +350,15 @@ export function MarketingSite({
     window.setTimeout(() => setCopiedLaunchCode(false), 2200);
   };
 
+  const handleChoosePlanForInquiry = (planId: PlanId, addons: AddonId[]) => {
+    setHeroPlanTab(planId);
+    setLeadAddons([...addons]);
+    const formEl = document.getElementById('mockup-form');
+    if (formEl) {
+      formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div
       id="top"
@@ -558,7 +567,7 @@ export function MarketingSite({
               {/* Unmistakable First 10 Clients 25% OFF LAUNCH10 Sale Banner */}
               <div
                 data-testid="founding-10-banner"
-                className="mb-8 rounded-2xl bg-[#070B14] border-2 border-amber-400 px-6 py-5 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg"
+                className="mb-6 rounded-2xl bg-[#070B14] border-2 border-amber-400 px-6 py-5 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg"
               >
                 <div className="flex items-start sm:items-center gap-3.5">
                   <div className="w-11 h-11 rounded-xl bg-amber-400/15 border border-amber-400/50 flex items-center justify-center text-amber-400 shrink-0">
@@ -573,7 +582,7 @@ export function MarketingSite({
                       All prices shown below reflect our {LAUNCH_DISCOUNT_PERCENT}% OFF launch
                       discount using promo code{' '}
                       <span className="font-mono text-[#38BDF8]">{LAUNCH_PROMO_CODE}</span>{' '}
-                      (auto-applied at checkout).
+                      (applied on your custom contract).
                     </p>
                   </div>
                 </div>
@@ -582,12 +591,53 @@ export function MarketingSite({
                     type="button"
                     data-testid="copy-launch10-btn"
                     onClick={handleCopyLaunchCode}
-                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#070B14] font-mono font-extrabold text-xs uppercase tracking-wider whitespace-nowrap transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#070B14] font-mono font-extrabold text-xs uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer"
                   >
                     {copiedLaunchCode
                       ? `Copied ${LAUNCH_PROMO_CODE}!`
                       : `Code: ${LAUNCH_PROMO_CODE} · 25% OFF`}
                   </button>
+                </div>
+              </div>
+
+              {/* 4-Step Invite-Only Onboarding Policy Strip */}
+              <div
+                data-testid="invite-only-onboarding-strip"
+                className="mb-8 rounded-2xl bg-white border border-[#DCE4F0] p-5 shadow-sm space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#2563EB]">
+                    No Upfront Payment Until Your Questions Are Answered &amp; Contract Is Sent
+                  </p>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Invite-Only Client Portal Onboarding
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
+                    <p className="font-extrabold text-[#070B14]">1. Send Project Inquiry</p>
+                    <p className="text-slate-600 mt-0.5">
+                      Pick a plan &amp; add-ons below and send your business details. No card needed yet.
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
+                    <p className="font-extrabold text-[#070B14]">2. Q&amp;A with Marley</p>
+                    <p className="text-slate-600 mt-0.5">
+                      We reply directly to answer any questions about your custom build &amp; quote.
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
+                    <p className="font-extrabold text-[#070B14]">3. Contract, Autopay &amp; Login</p>
+                    <p className="text-slate-600 mt-0.5">
+                      Sign your contract, add required Autopay ($150 non-refundable down), &amp; create your login.
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0]">
+                    <p className="font-extrabold text-[#070B14]">4. Track Live Build Status</p>
+                    <p className="text-slate-600 mt-0.5">
+                      Watch your live queue position, build start, bug QA, completion &amp; launch inside your portal.
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -697,21 +747,20 @@ export function MarketingSite({
                   <div className="px-7 sm:px-8 pb-8 space-y-2.5">
                     <button
                       type="button"
+                      data-testid="pricing-cta-growth"
                       onClick={() =>
-                        onSelectSubscriptionPlan(
-                          'growth_plan',
-                          selectedPricingAddons,
-                          includeMaintenance
-                        )
+                        handleChoosePlanForInquiry('growth_plan', selectedPricingAddons)
                       }
-                      className="w-full py-3.5 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm transition-colors"
+                      className="w-full py-3.5 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm transition-colors cursor-pointer"
                     >
                       {pricingAddonsTotal > 0
-                        ? `Subscribe & Launch (${formatCurrency(growthTotals.dueToday)} Today · 25% OFF)`
-                        : PLANS.growth_plan.ctaLabel}
+                        ? `Request Growth Quote (${formatCurrency(growthTotals.dueToday)} Est. Setup)`
+                        : 'Request 12-Month Growth Quote & Contract'}
                     </button>
-                    <p className="text-center text-xs text-slate-500">
-                      {PLANS.growth_plan.termNote}
+                    <p className="text-center text-xs text-slate-500 leading-relaxed">
+                      Requires Autopay · Initial $150 down is non-refundable · Canceling during the
+                      12-month term requires paying the remaining contract balance in full · URL
+                      included up to $50/yr (same card covers renewals &amp; API billing).
                     </p>
                   </div>
                 </article>
@@ -810,21 +859,20 @@ export function MarketingSite({
                   <div className="px-7 sm:px-8 pb-8 space-y-2.5">
                     <button
                       type="button"
+                      data-testid="pricing-cta-outright"
                       onClick={() =>
-                        onSelectSubscriptionPlan(
-                          'outright_build',
-                          selectedPricingAddons,
-                          includeMaintenance
-                        )
+                        handleChoosePlanForInquiry('outright_build', selectedPricingAddons)
                       }
-                      className="w-full py-3.5 px-6 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-sm transition-colors"
+                      className="w-full py-3.5 px-6 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-sm transition-colors cursor-pointer"
                     >
                       {pricingAddonsTotal > 0
-                        ? `Start Outright Build (${formatCurrency(outrightTotals.dueToday)} Today · 25% OFF)`
-                        : PLANS.outright_build.ctaLabel}
+                        ? `Request Outright Quote (${formatCurrency(outrightTotals.dueToday)} Est. Deposit)`
+                        : 'Request Outright Build Quote & Contract'}
                     </button>
-                    <p className="text-center text-xs text-slate-500">
-                      {PLANS.outright_build.termNote}
+                    <p className="text-center text-xs text-slate-500 leading-relaxed">
+                      Requires Autopay card on file · Initial launch deposit is non-refundable ·
+                      Month 1 FREE bug fixes → optional $50/mo maintenance cancelable anytime · URL
+                      included up to $50/yr (same card covers renewals &amp; API billing).
                     </p>
                   </div>
                 </article>
@@ -1115,28 +1163,20 @@ export function MarketingSite({
                           <button
                             type="button"
                             onClick={() =>
-                              onSelectSubscriptionPlan(
-                                'growth_plan',
-                                selectedPricingAddons,
-                                includeMaintenance
-                              )
+                              handleChoosePlanForInquiry('growth_plan', selectedPricingAddons)
                             }
-                            className="px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors whitespace-nowrap"
+                            className="px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors whitespace-nowrap cursor-pointer"
                           >
-                            Launch Growth ({formatCurrency(growthTotals.dueToday)})
+                            Quote Growth ({formatCurrency(growthTotals.dueToday)} Est.)
                           </button>
                           <button
                             type="button"
                             onClick={() =>
-                              onSelectSubscriptionPlan(
-                                'outright_build',
-                                selectedPricingAddons,
-                                includeMaintenance
-                              )
+                              handleChoosePlanForInquiry('outright_build', selectedPricingAddons)
                             }
-                            className="px-3.5 py-2 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-xs transition-colors whitespace-nowrap"
+                            className="px-3.5 py-2 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-white font-bold text-xs transition-colors whitespace-nowrap cursor-pointer"
                           >
-                            Launch Outright ({formatCurrency(outrightTotals.dueToday)})
+                            Quote Outright ({formatCurrency(outrightTotals.dueToday)} Est.)
                           </button>
                         </>
                       )}

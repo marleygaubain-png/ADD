@@ -57,6 +57,13 @@ export type DeliverableCategory =
   | 'other';
 export type SiteMediaCategory = 'hero' | 'logo' | 'gallery' | 'team' | 'promo';
 export type ClientBuildStatus = 'onboarding' | 'building' | 'live' | 'paused';
+export type BuildPipelineStage =
+  | 'awaiting_acceptance'
+  | 'queued'
+  | 'build_started'
+  | 'finalizing_qa'
+  | 'completed'
+  | 'published';
 export type ReferralStage = 'quote_submitted' | 'signed_up' | 'build_accepted';
 export type MaintenanceCouponStatus = 'available' | 'redeemed';
 export type MaintenanceRedemptionMode =
@@ -116,6 +123,14 @@ export interface DigitalContract {
   signatureDataUrl?: string;
   signedAt?: string;
   contractHash?: string;
+  autopayAuthorized?: boolean;
+  nonRefundableDepositAccepted?: boolean;
+  earlyCancellationFullPayoffAccepted?: boolean;
+  domainApiBillingAuthorized?: boolean;
+  domainAllowanceAnnual?: number;
+  cardBrand?: string;
+  cardLast4?: string;
+  portalLoginEmail?: string;
   createdAt: string;
 }
 
@@ -195,6 +210,20 @@ export interface AgencyClient {
   referredByCode?: string;
   customerAccepted?: boolean;
   buildAccepted?: boolean;
+  buildStage?: BuildPipelineStage;
+  queuePosition?: number;
+  buildStatusNote?: string;
+  buildStatusUpdatedAt?: string;
+  autopayEnabled?: boolean;
+  cardBrand?: string;
+  cardLast4?: string;
+  domainApiBillingAuthorized?: boolean;
+  domainAllowanceAnnual?: number;
+  portalLoginEmail?: string;
+  portalAccessUnlocked?: boolean;
+  monthsPaid?: number;
+  contractCancelledEarly?: boolean;
+  earlyPayoffAmount?: number;
   isFlagship?: boolean;
   contractId?: string;
   contractStatus?: 'none' | 'sent' | 'signed';
@@ -339,6 +368,13 @@ export interface SubscriptionRecord {
   contractStartDate?: string;
   contractEndDate?: string;
   contractMonthsTotal?: number;
+  monthsPaid?: number;
+  autopayEnabled?: boolean;
+  nonRefundableDepositAccepted?: boolean;
+  domainApiBillingAuthorized?: boolean;
+  domainAllowanceAnnual?: number;
+  earlyPayoffPaid?: number;
+  earlyCanceledAt?: string;
   selectedAddons?: AddonId[];
   createdAt?: string;
   updatedAt?: string;
@@ -404,3 +440,43 @@ export interface TestimonialReview {
   verified: boolean;
   createdAt: string;
 }
+
+export interface ClientPortalBuildStatus {
+  stage: BuildPipelineStage;
+  stepIndex: number;
+  label: string;
+  shortLabel: string;
+  detail: string;
+  isAccepted: boolean;
+  queuePosition?: number;
+}
+
+export interface EarlyCancellationPayoffSummary {
+  isTwelveMonthContract: boolean;
+  isComplete: boolean;
+  totalMonths: number;
+  monthsPaid: number;
+  remainingMonths: number;
+  monthlyRate: number;
+  totalContractValue: number;
+  amountPaidTowardContract: number;
+  remainingBalance: number;
+  requiresFullPayoff: boolean;
+  canCancelMaintenanceAnytime: boolean;
+  summaryText: string;
+}
+
+export interface ClientPortalSnapshot {
+  user: UserProfile;
+  client: AgencyClient;
+  subscription: SubscriptionRecord;
+  invoices: InvoiceRecord[];
+  contracts: DigitalContract[];
+  deliverables: ClientDeliverable[];
+  messages: DirectMessage[];
+  referrals: ReferralRecord[];
+  coupons: MaintenanceCoupon[];
+  buildStatus: ClientPortalBuildStatus;
+  earlyPayoff: EarlyCancellationPayoffSummary;
+}
+

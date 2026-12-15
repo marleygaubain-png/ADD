@@ -52,18 +52,28 @@ import {
   MAX_DELIVERABLE_BYTES,
   isValidDeliverableCategory,
 } from './src/lib/deliverables.ts';
-import { addMonthsToDate, formatShortDate } from './src/lib/contract.ts';
 import {
+  BUILD_PIPELINE_STAGES,
+  INCLUDED_DOMAIN_MAX_ANNUAL,
+  addMonthsToDate,
+  calculateEarlyCancellationPayoff,
+  formatShortDate,
+  getBuildStageDisplay,
+  isValidBuildPipelineStage,
+} from './src/lib/contract.ts';
+import {
+  buildOutrightContractTerms,
   buildTwelveMonthContractTerms,
   createDefaultEmailAutomationRules,
   estimateInquiryQuote,
   isValidSiteMediaCategory,
   renderEmailTemplate,
-  validateContractSignature,
+  validateClientOnboardingSubmission,
 } from './src/lib/quoteAutomation.ts';
 import type {
   AddonId,
   AgencyClient,
+  BuildPipelineStage,
   ClientBuildStatus,
   ClientDeliverable,
   ClientSiteContent,
@@ -75,6 +85,7 @@ import type {
   EmailAutomationRule,
   EmailAutomationTrigger,
   GatewayTransaction,
+  InvoiceRecord,
   LeadCommunication,
   LeadStatus,
   MaintenanceCoupon,
@@ -82,6 +93,7 @@ import type {
   PreviewLead,
   ReferralRecord,
   SiteMediaCategory,
+  SubscriptionRecord,
   TestimonialReview,
 } from './src/types.ts';
 
@@ -95,10 +107,75 @@ const stripeClient = stripeSecretKey ? new Stripe(stripeSecretKey) : null;
 const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
 const emailFromAddress = process.env.EMAIL_FROM?.trim() || 'quotes@aubaindigital.com';
 
-// Owner Portal server-side credential state (never hardcoded)
+// Owner Portal & Client Portal server-side credential stores (never hardcoded)
 const sessionSecret = process.env.OWNER_SESSION_SECRET?.trim() || crypto.randomBytes(32);
 const revokedTokens = new Set<string>();
 let claimedOwnerCredential: { username: string; passwordHash: StoredPasswordHash } | null = null;
+
+const clientCredentials = new Map<
+  string,
+  { email: string; clientId: string; passwordHash: StoredPasswordHash }
+>();
+
+function signClientToken(clientId: string, email: string): string {
+  const payload = {
+    cid: clientId,
+    sub: email.toLowerCase(),
+    role: 'client',
+    exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 days
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', sessionSecret).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyClientToken(token: string): { cid: string; sub: string } | null {
+  if (!token || revokedTokens.has(token)) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac('sha256', sessionSecret).update(encoded).digest('base64url');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      cid?: string;
+      sub?: string;
+      role?: string;
+      exp?: number;
+    };
+    if (parsed.role !== 'client' || !parsed.cid || !parsed.sub) return null;
+    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
+    return { cid: parsed.cid, sub: parsed.sub };
+  } catch {
+    return null;
+  }
+}
+
+function requireClientAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    return res.status(401).json({ error: 'Client Portal sign-in required.' });
+  }
+  const token = match[1].trim();
+  const payload = verifyClientToken(token);
+  if (!payload) {
+    return res.status(401).json({ error: 'Invalid or expired Client Portal session.' });
+  }
+  (req as express.Request & { clientId?: string; clientEmail?: string; clientToken?: string }).clientId =
+    payload.cid;
+  (req as express.Request & { clientId?: string; clientEmail?: string; clientToken?: string }).clientEmail =
+    payload.sub;
+  (req as express.Request & { clientId?: string; clientEmail?: string; clientToken?: string }).clientToken =
+    token;
+  next();
+}
 
 function getEnvOwnerCredentials(): { username: string; password: string } | null {
   const password = process.env.OWNER_PORTAL_PASSWORD?.trim();
@@ -181,8 +258,19 @@ const agencyClients: AgencyClient[] = [
       'Flagship production build (skiptheshop.site): 17-digit VIN decoder, 5-mi free / 20-mi driving coverage ($3/mi), 1-hr & 2-hr booking blocks, and $50/mo maintenance.',
     customerAccepted: true,
     buildAccepted: true,
+    buildStage: 'published',
+    queuePosition: 0,
+    buildStatusNote: 'Flagship build live in production on skiptheshop.site.',
+    buildStatusUpdatedAt: 'Dec 1, 2026',
+    autopayEnabled: true,
+    cardBrand: 'Visa',
+    cardLast4: '4242',
+    domainApiBillingAuthorized: true,
+    domainAllowanceAnnual: INCLUDED_DOMAIN_MAX_ANNUAL,
+    portalLoginEmail: 'billing@skiptheshop.site',
+    portalAccessUnlocked: true,
     isFlagship: true,
-    contractStatus: 'none',
+    contractStatus: 'signed',
     createdAt: 'Dec 1, 2026',
   },
 ];
@@ -459,12 +547,15 @@ const ADD_CHAT_SYSTEM_INSTRUCTION = `You are the official AI website assistant f
 Your job is to answer visitor questions clearly, accurately, and concisely (2–4 sentences max) AND direct them to the most helpful page(s) on this website.
 
 Accurate facts about Aubain Design and Digital (ADD):
-- What ADD builds: Custom quoting and booking websites for ANY business type (mobile automotive, salons/medspas, home services, detailing, consulting, photography, fitness, etc.), featuring tailored pricing math, flexible 1-hour and 2-hour booking blocks, and private client dashboards.
+- How onboarding works (STRICTLY invite-only — no public checkout or self-serve account creation):
+  1. Submit a detailed project inquiry on the Plans & Pricing page.
+  2. Marley replies directly to answer any questions.
+  3. Once ready, Marley emails a private Contract, Autopay & Login Setup link where the client signs their service contract, adds required Autopay payment information, acknowledges the non-refundable initial $150 down payment and included domain allowance (up to $50/yr, with the same card on file used for future domain renewals and API billing), and creates their private Client Portal login.
+  4. Once approved & accepted in the Owner Portal, the client's portal shows their live build queue position and real-time build progress (Queue Position → Build Started → Finalizing Build for Bugs & Issues → Completed → Published).
 - Founding 10 Launch Sale (25% OFF with code LAUNCH10 — for our first 10 clients only):
-  1. Zero-Down Growth Plan: $150 one-time setup (Regular full price $200) + $149/mo on a 12-month contract (Regular full price $199/mo) with code LAUNCH10. Full website maintenance ($50/mo value), hosting, bug fixes, and updates are INCLUDED during all 12 contract months. After Month 12, maintenance continues at a simple flat $50/mo until canceled anytime.
-  2. The Outright Build: $1,200 total (Regular full price $1,600 — save $400 with code LAUNCH10; $600 50% deposit vs $800 full). Includes Month 1 FREE for bug fixes & adjustments, plus a simple flat $50/mo Website Maintenance subscription across the board that can be canceled anytime.
-- Website Maintenance Subscription: Flat $50/month across the board on both plans — cancel anytime.
-- Client Account Portal (My Account): Shows each client's active contract & time remaining, billing & receipts, active & available Day-One Add-Ons, downloadable products uploaded directly by the ADD team (business card designs, QR codes, social media bundles, 3D logos), direct messaging with ADD, and Referral Rewards.
+  1. Zero-Down Growth Plan: $150 non-refundable initial down/setup (Regular $200) + $149/mo on a binding 12-month autopay contract (Regular $199/mo). Canceling during the 12-month contract requires paying the remaining contract balance in full. Full website maintenance ($50/mo value) is included all 12 months, and once the 12-month contract completes, maintenance continues at a flat $50/mo and can be canceled anytime.
+  2. The Outright Build: $1,200 total (Regular $1,600 — save $400; 50% non-refundable launch deposit). Includes Month 1 FREE for bug fixes & adjustments, plus optional flat $50/mo Website Maintenance (cancel anytime).
+- Domain & API Billing: Initial URL/domain purchase is included up to $50/year. Clients agree that their Autopay card on file is used for future domain renewals and any third-party API billing setup.
 - Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code made of their First & Last Initials plus the last 4 digits of their sign-up phone number (for example, MA1900). For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 50% OFF 1-Month Website Maintenance coupon ($25 instead of $50). They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a one-time $25 30-day maintenance pass with no subscription required).
 - Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 sale / $200 full) delivers in under 2 weeks.
 - Day-One Launch Add-Ons (all 25% OFF with code LAUNCH10): 3D Logo & Brand Kit ($195 sale / $260 full), Business Card Design with QR Booking Code ($75 sale / $100 full), Social Media Launch Kit ($125 sale / $167 full), Google Business Profile & Local SEO Setup ($150 sale / $200 full), Branded Domain Email Setup ($95 sale / $127 full), Flyer & Door-Hanger QR Kit ($85 sale / $113 full).
@@ -563,20 +654,32 @@ async function ensureTwelveMonthContractForLead(
 
   const nowDate = new Date();
   const startDate = formatShortDate(nowDate);
-  const endDate = formatShortDate(addMonthsToDate(nowDate, 12));
+  const contractMonths = planId === 'growth_plan' ? 12 : 0;
+  const endDate =
+    contractMonths > 0 ? formatShortDate(addMonthsToDate(nowDate, contractMonths)) : 'Owned Outright';
   const token = lead.proposalToken || `prop_${crypto.randomBytes(12).toString('hex')}`;
   lead.proposalToken = token;
 
-  const termsText = buildTwelveMonthContractTerms({
-    businessName: lead.businessName,
-    clientName: lead.contactName || lead.businessName,
-    setupFee,
-    monthlyAmount,
-    startDate,
-    endDate,
-    addonNames,
-    scopeSummary: lead.quoteNotes || lead.scopeDetails || '',
-  });
+  const termsText =
+    planId === 'growth_plan'
+      ? buildTwelveMonthContractTerms({
+          businessName: lead.businessName,
+          clientName: lead.contactName || lead.businessName,
+          setupFee,
+          monthlyAmount,
+          startDate,
+          endDate,
+          addonNames,
+          scopeSummary: lead.quoteNotes || lead.scopeDetails || '',
+        })
+      : buildOutrightContractTerms({
+          businessName: lead.businessName,
+          clientName: lead.contactName || lead.businessName,
+          setupFee,
+          startDate,
+          addonNames,
+          scopeSummary: lead.quoteNotes || lead.scopeDetails || '',
+        });
 
   const contract: DigitalContract = {
     id: `ctr_${crypto.randomBytes(5).toString('hex')}`,
@@ -591,12 +694,13 @@ async function ensureTwelveMonthContractForLead(
     setupFee,
     monthlyAmount,
     maintenanceMonthlyRate: MAINTENANCE_MONTHLY_RATE,
-    contractMonths: 12,
+    contractMonths,
     selectedAddons,
     scopeSummary: lead.quoteNotes || lead.scopeDetails || 'Custom ADD Website & Booking System',
     termsText,
     startDate,
     endDate,
+    domainAllowanceAnnual: INCLUDED_DOMAIN_MAX_ANNUAL,
     status: 'sent',
     createdAt: formatToday(),
   };
@@ -986,7 +1090,152 @@ async function startServer() {
     }
   );
 
-  // Route-scoped body limit for digital signature submission (allows compact PNG signature dataURL)
+  function buildClientSubscriptionFromAgencyClient(client: AgencyClient): SubscriptionRecord {
+    const linkedContract = client.contractId
+      ? digitalContracts.find((c) => c.id === client.contractId)
+      : undefined;
+    const contractMonthsTotal = client.planId === 'growth_plan' ? 12 : 0;
+    const startDate = linkedContract?.startDate || client.createdAt || formatToday();
+    const endDate =
+      linkedContract?.endDate ||
+      (contractMonthsTotal > 0 ? formatShortDate(addMonthsToDate(new Date(), 12)) : undefined);
+    return {
+      ownerId: client.ownerId || client.id,
+      planId: client.planId,
+      planName: client.planName,
+      status: client.status === 'paused' || client.contractCancelledEarly ? 'canceled' : 'active',
+      setupFee: client.setupPaid,
+      monthlyAmount: client.monthlyMrr,
+      maintenanceStatus: client.maintenanceActive
+        ? client.planId === 'growth_plan'
+          ? 'included'
+          : 'active'
+        : 'canceled',
+      maintenanceMonthlyAmount: client.maintenanceActive ? MAINTENANCE_MONTHLY_RATE : 0,
+      maintenancePostContractRate: POST_CONTRACT_MAINTENANCE_RATE,
+      maintenanceFirstMonthFree: client.planId === 'outright_build',
+      billingEmail: client.portalLoginEmail || client.email || client.contact,
+      cardBrand: client.cardBrand || 'Visa',
+      cardLast4: client.cardLast4 || '4242',
+      gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+      sessionRef: client.contractId || client.id,
+      nextBillingDate: computeNextBillingDate(),
+      contractStartDate: startDate,
+      contractEndDate: endDate,
+      contractMonthsTotal,
+      monthsPaid: typeof client.monthsPaid === 'number' ? client.monthsPaid : 0,
+      autopayEnabled: client.autopayEnabled !== false,
+      nonRefundableDepositAccepted: true,
+      domainApiBillingAuthorized: client.domainApiBillingAuthorized !== false,
+      domainAllowanceAnnual: client.domainAllowanceAnnual ?? INCLUDED_DOMAIN_MAX_ANNUAL,
+      earlyPayoffPaid: client.earlyPayoffAmount,
+      earlyCanceledAt: client.contractCancelledEarly ? formatToday() : undefined,
+      selectedAddons: client.selectedAddons || [],
+      createdAt: startDate,
+      updatedAt: formatToday(),
+    };
+  }
+
+  function buildClientPortalSnapshot(client: AgencyClient) {
+    const subscription = buildClientSubscriptionFromAgencyClient(client);
+    const invoices: InvoiceRecord[] = gatewayTransactions
+      .filter(
+        (tx) =>
+          tx.businessName.toLowerCase() === client.businessName.toLowerCase() ||
+          (client.email && tx.billingEmail.toLowerCase() === client.email.toLowerCase()) ||
+          (client.portalLoginEmail &&
+            tx.billingEmail.toLowerCase() === client.portalLoginEmail.toLowerCase())
+      )
+      .map((tx) => ({
+        id: tx.id,
+        ownerId: client.ownerId || client.id,
+        planId: tx.planId,
+        planName: tx.planName,
+        amount: tx.amount,
+        description: `${tx.planName} — ${tx.businessName}`,
+        status: 'paid' as const,
+        cardLast4: tx.cardLast4,
+        gatewayMode: tx.gatewayMode,
+        createdAt: tx.createdAt,
+      }));
+    const contracts = digitalContracts.filter(
+      (c) =>
+        c.clientId === client.id ||
+        c.businessName.toLowerCase() === client.businessName.toLowerCase()
+    );
+    const deliverables = clientDeliverables.filter(
+      (d) =>
+        d.clientId === client.id ||
+        (client.referralCode && d.referralCode === client.referralCode)
+    );
+    const messages = directMessages.filter(
+      (m) =>
+        m.clientId === client.id ||
+        (client.referralCode && m.referralCode === client.referralCode)
+    );
+    const referrals = client.referralCode
+      ? referralRecords.filter((r) => r.referralCode === client.referralCode)
+      : [];
+    const coupons = client.referralCode
+      ? rewardCoupons.filter((c) => c.referralCode === client.referralCode)
+      : [];
+    const buildStageDisplay = getBuildStageDisplay({
+      buildAccepted: client.buildAccepted,
+      buildStage: client.buildStage,
+      queuePosition: client.queuePosition,
+    });
+    const stageMeta = BUILD_PIPELINE_STAGES.find((s) => s.id === buildStageDisplay.stage);
+    const buildStatus = {
+      stage: buildStageDisplay.stage,
+      stepIndex: buildStageDisplay.stepIndex,
+      label: buildStageDisplay.label,
+      shortLabel: stageMeta?.shortLabel || buildStageDisplay.label,
+      detail: buildStageDisplay.detail,
+      isAccepted: buildStageDisplay.isAccepted,
+      queuePosition: client.queuePosition,
+    };
+    const rawPayoff = calculateEarlyCancellationPayoff(subscription);
+    const earlyPayoff = {
+      isTwelveMonthContract: rawPayoff.hasContract,
+      isComplete: rawPayoff.isComplete,
+      totalMonths: rawPayoff.totalMonths,
+      monthsPaid: rawPayoff.monthsPaid,
+      remainingMonths: rawPayoff.remainingMonths,
+      monthlyRate: rawPayoff.monthlyRate,
+      totalContractValue: rawPayoff.totalContractAmount,
+      amountPaidTowardContract: rawPayoff.amountPaidSoFar,
+      remainingBalance: rawPayoff.remainingBalance,
+      requiresFullPayoff: rawPayoff.requiresFullPayoff,
+      canCancelMaintenanceAnytime: rawPayoff.canCancelMaintenanceAnytime,
+      summaryText: rawPayoff.summary,
+    };
+
+    return {
+      user: {
+        uid: client.ownerId || client.id,
+        email: client.portalLoginEmail || client.email || '',
+        displayName: client.contactName || client.businessName,
+        businessName: client.businessName,
+        phoneNumber: client.phoneNumber || client.contact,
+        referralCode: client.referralCode || '',
+        role: 'client' as const,
+        isDemo: false,
+      },
+      client,
+      subscription,
+      invoices,
+      contracts,
+      deliverables,
+      messages,
+      referrals,
+      coupons,
+      buildStatus,
+      earlyPayoff,
+    };
+  }
+
+  // Route-scoped body limit for complete invite-only onboarding:
+  // Sign Contract + Add Required Autopay Card + Create Client Portal Login
   app.post(
     '/api/proposals/:token/sign',
     express.json({ limit: '256kb' }),
@@ -994,38 +1243,196 @@ async function startServer() {
       const token = String(req.params.token || '').trim();
       const contract = digitalContracts.find((c) => c.token === token);
       if (!contract) {
-        return res.status(404).json({ error: 'Digital contract not found for this link.' });
+        return res.status(404).json({
+          error:
+            'Contract & onboarding invite not found. Wait until Aubain Design and Digital sends your official contract link.',
+        });
       }
       if (contract.status === 'signed') {
-        return res.json({ contract, alreadySigned: true });
+        const existingClient = contract.clientId
+          ? agencyClients.find((c) => c.id === contract.clientId)
+          : undefined;
+        return res.json({
+          contract,
+          client: existingClient || null,
+          alreadySigned: true,
+        });
       }
 
       const signerName =
         typeof req.body?.signerName === 'string' ? req.body.signerName.trim().slice(0, 100) : '';
       const agreedToTerms = Boolean(req.body?.agreedToTerms);
+      const agreedToAutopayAndNonRefundable = Boolean(req.body?.agreedToAutopayAndNonRefundable);
+      const agreedToDomainAndApiBilling = Boolean(req.body?.agreedToDomainAndApiBilling);
       const signatureDataUrl =
         typeof req.body?.signatureDataUrl === 'string' ? req.body.signatureDataUrl.trim() : '';
+      const cardNumber = typeof req.body?.cardNumber === 'string' ? req.body.cardNumber : '';
+      const cardExpiry = typeof req.body?.cardExpiry === 'string' ? req.body.cardExpiry : '';
+      const cardCvc = typeof req.body?.cardCvc === 'string' ? req.body.cardCvc : '';
+      const portalLoginEmail =
+        typeof req.body?.portalLoginEmail === 'string'
+          ? req.body.portalLoginEmail.trim().toLowerCase().slice(0, 160)
+          : '';
+      const portalPassword =
+        typeof req.body?.portalPassword === 'string' ? req.body.portalPassword : '';
+      const portalPasswordConfirm =
+        typeof req.body?.portalPasswordConfirm === 'string'
+          ? req.body.portalPasswordConfirm
+          : undefined;
 
-      const check = validateContractSignature({
+      const check = validateClientOnboardingSubmission({
         signerName,
         agreedToTerms,
+        agreedToAutopayAndNonRefundable,
+        agreedToDomainAndApiBilling,
         signatureDataUrl: signatureDataUrl || undefined,
+        cardNumber,
+        cardExpiry,
+        cardCvc,
+        portalLoginEmail,
+        portalPassword,
+        portalPasswordConfirm,
       });
       if (!check.valid) {
         return res.status(400).json({ error: check.error });
       }
 
+      const existingCred = clientCredentials.get(portalLoginEmail);
+      if (existingCred && existingCred.clientId !== contract.clientId) {
+        return res.status(409).json({
+          error: 'An approved client portal login with this email already exists. Use a different login email.',
+        });
+      }
+
+      const cleanDigits = cardNumber.replace(/\D/g, '');
+      const cardBrand = detectCardBrand(cleanDigits);
+      const cardLast4 = cleanDigits.slice(-4);
       const signedAt = formatTimestamp();
-      const hashInput = `${contract.id}|${contract.businessName}|${signerName}|${signedAt}|${contract.termsText}`;
-      const contractHash = crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 16).toUpperCase();
+      const hashInput = `${contract.id}|${contract.businessName}|${signerName}|${cardLast4}|${portalLoginEmail}|${signedAt}|${contract.termsText}`;
+      const contractHash = crypto
+        .createHash('sha256')
+        .update(hashInput)
+        .digest('hex')
+        .slice(0, 16)
+        .toUpperCase();
 
       contract.status = 'signed';
       contract.signerName = signerName;
       contract.signatureDataUrl = signatureDataUrl || undefined;
       contract.signedAt = signedAt;
       contract.contractHash = contractHash;
+      contract.autopayAuthorized = true;
+      contract.nonRefundableDepositAccepted = true;
+      contract.earlyCancellationFullPayoffAccepted = true;
+      contract.domainApiBillingAuthorized = true;
+      contract.domainAllowanceAnnual = INCLUDED_DOMAIN_MAX_ANNUAL;
+      contract.cardBrand = cardBrand;
+      contract.cardLast4 = cardLast4;
+      contract.portalLoginEmail = portalLoginEmail;
 
-      const linkedLead = contract.leadId ? ownerLeads.find((l) => l.id === contract.leadId) : undefined;
+      const linkedLead = contract.leadId
+        ? ownerLeads.find((l) => l.id === contract.leadId)
+        : undefined;
+
+      // Create or update the AgencyClient record now that contract + autopay + login are complete
+      let client = contract.clientId
+        ? agencyClients.find((c) => c.id === contract.clientId)
+        : undefined;
+
+      if (!client) {
+        const referralCode = generateClientReferralCode(
+          signerName || contract.businessName,
+          contract.clientPhone || linkedLead?.phone || linkedLead?.contact || '',
+          contract.businessName
+        );
+        client = {
+          id: `cli_${crypto.randomBytes(4).toString('hex')}`,
+          businessName: contract.businessName,
+          trade: linkedLead?.trade || 'Local Service Business',
+          city: linkedLead?.baseCity || 'Utah',
+          domain: `${contract.businessName.toLowerCase().replace(/[^a-z0-9]/g, '')}.site`,
+          planId: contract.planId,
+          planName: contract.planName,
+          monthlyMrr: contract.monthlyAmount,
+          setupPaid: contract.setupFee,
+          maintenanceActive: true,
+          maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
+          priorityTurnaround: contract.selectedAddons.includes('priority_turnaround'),
+          selectedAddons: contract.selectedAddons,
+          status: 'onboarding',
+          contact: linkedLead?.contact || contract.clientPhone || portalLoginEmail,
+          contactName: signerName,
+          email: portalLoginEmail,
+          phoneNumber: contract.clientPhone || linkedLead?.phone || '',
+          referralCode,
+          ownerId: `client_${referralCode.toLowerCase()}`,
+          notes:
+            contract.scopeSummary ||
+            'Completed contract e-signature, required autopay setup, and Client Portal login creation.',
+          referredByCode: linkedLead?.referralCode || undefined,
+          customerAccepted: true,
+          buildAccepted: false,
+          buildStage: 'awaiting_acceptance',
+          queuePosition: 0,
+          buildStatusNote:
+            'Contract signed & autopay authorized. Waiting for Owner Portal build acceptance to enter production queue.',
+          buildStatusUpdatedAt: signedAt,
+          autopayEnabled: true,
+          cardBrand,
+          cardLast4,
+          domainApiBillingAuthorized: true,
+          domainAllowanceAnnual: INCLUDED_DOMAIN_MAX_ANNUAL,
+          portalLoginEmail,
+          portalAccessUnlocked: true,
+          monthsPaid: 0,
+          contractId: contract.id,
+          contractStatus: 'signed',
+          createdAt: formatToday(),
+        };
+        agencyClients.unshift(client);
+        clientSiteContents.set(client.id, createDefaultSiteContent(client));
+        contract.clientId = client.id;
+      } else {
+        client.contractStatus = 'signed';
+        client.autopayEnabled = true;
+        client.cardBrand = cardBrand;
+        client.cardLast4 = cardLast4;
+        client.domainApiBillingAuthorized = true;
+        client.domainAllowanceAnnual = INCLUDED_DOMAIN_MAX_ANNUAL;
+        client.portalLoginEmail = portalLoginEmail;
+        client.portalAccessUnlocked = true;
+        if (!client.buildAccepted) {
+          client.buildStage = 'awaiting_acceptance';
+        }
+      }
+
+      // Store salted scrypt hash of client's chosen portal password
+      clientCredentials.set(portalLoginEmail, {
+        email: portalLoginEmail,
+        clientId: client.id,
+        passwordHash: hashPasswordScrypt(portalPassword),
+      });
+
+      // Record initial non-refundable setup/deposit transaction
+      gatewayTransactions.unshift({
+        id: `tx_${crypto.randomBytes(4).toString('hex')}`,
+        businessName: client.businessName,
+        billingEmail: portalLoginEmail,
+        planId: contract.planId,
+        planName: `${contract.planName} (Non-Refundable Initial Setup + Autopay Enrolled)`,
+        amount: contract.setupFee,
+        monthlyAmount: contract.monthlyAmount,
+        maintenanceActive: true,
+        maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
+        priorityTurnaround: contract.selectedAddons.includes('priority_turnaround'),
+        selectedAddons: contract.selectedAddons,
+        cardBrand,
+        cardLast4,
+        gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+        sessionRef: `ctr_${contractHash}`,
+        createdAt: formatToday(),
+      });
+
       if (linkedLead) {
         linkedLead.status = 'contract_signed';
         linkedLead.contractStatus = 'signed';
@@ -1035,34 +1442,51 @@ async function startServer() {
             id: `comm_${crypto.randomBytes(4).toString('hex')}`,
             channel: 'client_action',
             to: 'Owner Portal',
-            subject: `12-Month Contract Digitally Signed by ${signerName}`,
-            body: `${signerName} digitally signed the 12-month Zero-Down Growth Plan agreement for ${contract.businessName} on ${signedAt} (Verification ID: ${contractHash}).`,
+            subject: `Contract Signed, Autopay Enrolled & Portal Login Created — ${contract.businessName}`,
+            body: `${signerName} digitally signed the ${contract.planName} contract (Ref: ${contractHash}), enrolled ${cardBrand} •••• ${cardLast4} in required Autopay (including domain renewals & API billing), paid the non-refundable $${contract.setupFee.toFixed(2)} initial setup, and unlocked Client Portal login (${portalLoginEmail}). Ready for Owner build acceptance!`,
             deliveryStatus: 'recorded',
             createdAt: signedAt,
           },
           ...(linkedLead.communications || []),
         ];
+
+        if (linkedLead.referralCode) {
+          const existingRef = referralRecords.find(
+            (r) =>
+              r.leadId === linkedLead.id ||
+              (r.referralCode === linkedLead.referralCode &&
+                r.referredBusinessName.toLowerCase() === linkedLead.businessName.toLowerCase())
+          );
+          if (existingRef) {
+            existingRef.signedUp = true;
+            existingRef.clientId = client.id;
+            if (!existingRef.buildAccepted) existingRef.status = 'signed_up';
+            existingRef.updatedAt = formatToday();
+          }
+        }
       }
 
-      const linkedClient = contract.clientId
-        ? agencyClients.find((c) => c.id === contract.clientId)
-        : undefined;
-      if (linkedClient) {
-        linkedClient.contractStatus = 'signed';
-        directMessages.push({
-          id: `msg_${crypto.randomBytes(4).toString('hex')}`,
-          clientId: linkedClient.id,
-          clientName: linkedClient.businessName,
-          referralCode: linkedClient.referralCode || '',
-          senderRole: 'client',
-          senderName: signerName,
-          body: `Digitally signed the 12-Month Service Agreement (Ref: ${contractHash}). Ready to launch!`,
-          category: 'contract',
-          createdAt: signedAt,
-        });
-      }
+      directMessages.push({
+        id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+        clientId: client.id,
+        clientName: client.businessName,
+        referralCode: client.referralCode || '',
+        senderRole: 'client',
+        senderName: signerName,
+        body: `Completed contract e-signature (Ref: ${contractHash}), Autopay setup (${cardBrand} •••• ${cardLast4}), and Client Portal login creation. Awaiting Owner build acceptance to enter the build queue!`,
+        category: 'contract',
+        createdAt: signedAt,
+      });
 
-      return res.json({ contract });
+      const clientToken = signClientToken(client.id, portalLoginEmail);
+      const portalSnapshot = buildClientPortalSnapshot(client);
+
+      return res.json({
+        contract,
+        client,
+        clientToken,
+        portalSnapshot,
+      });
     }
   );
 
@@ -1517,7 +1941,7 @@ async function startServer() {
     return res.json({ client });
   });
 
-  // Owner accepts customer onboarding AND/OR accepts finished site build right from the direct line
+  // Owner accepts customer onboarding AND/OR accepts build (unlocking live 5-stage build tracker)
   app.post('/api/owner/clients/:id/accept', requireOwnerAuth, async (req, res) => {
     const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
     const client = agencyClients.find((c) => c.id === req.params.id);
@@ -1525,6 +1949,10 @@ async function startServer() {
 
     const action = req.body?.action === 'accept_build' ? 'accept_build' : 'accept_customer';
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 400) : '';
+    const requestedQueuePos =
+      typeof req.body?.queuePosition === 'number' && Number.isFinite(req.body.queuePosition)
+        ? Math.max(1, Math.min(999, Math.floor(req.body.queuePosition)))
+        : null;
 
     let unlockedCoupon: MaintenanceCoupon | null = null;
     if (action === 'accept_customer') {
@@ -1540,33 +1968,30 @@ async function startServer() {
         senderName: ownerUser,
         body:
           note ||
-          `Customer account officially accepted for ${client.businessName}! Your custom site build is now in active engineering.`,
+          `Customer account accepted for ${client.businessName}. Preparing to accept build and assign production queue position.`,
         category: 'build_approval',
         createdAt: formatTimestamp(),
       });
-
-      const kickoffRule = getAutomationRule('build_kickoff');
-      if (kickoffRule?.enabled && client.email) {
-        const subject = renderEmailTemplate(kickoffRule.subjectTemplate, {
-          businessName: client.businessName,
-          contactName: client.contactName || client.businessName,
-        });
-        const body = renderEmailTemplate(kickoffRule.bodyTemplate, {
-          businessName: client.businessName,
-          contactName: client.contactName || client.businessName,
-        });
-        await dispatchEmail({
-          to: client.email,
-          subject,
-          body,
-          channel: 'auto_email',
-          trigger: 'build_kickoff',
-        });
-      }
     } else {
+      const currentMaxQueue = agencyClients.reduce((max, c) => {
+        if (c.id !== client.id && c.buildStage === 'queued' && typeof c.queuePosition === 'number') {
+          return Math.max(max, c.queuePosition);
+        }
+        return max;
+      }, 0);
+
       client.customerAccepted = true;
       client.buildAccepted = true;
-      client.status = 'live';
+      if (!client.buildStage || client.buildStage === 'awaiting_acceptance') {
+        client.buildStage = 'queued';
+        client.queuePosition = requestedQueuePos ?? currentMaxQueue + 1;
+      }
+      client.buildStatusNote =
+        note ||
+        `Build accepted! Placed at Position #${client.queuePosition || 1} in the ADD production queue.`;
+      client.buildStatusUpdatedAt = formatTimestamp();
+      client.status = client.buildStage === 'published' ? 'live' : 'building';
+
       unlockedCoupon = issueFiftyPercentReferralCouponIfEligible(client);
 
       directMessages.push({
@@ -1576,19 +2001,238 @@ async function startServer() {
         referralCode: client.referralCode || '',
         senderRole: 'owner',
         senderName: ownerUser,
-        body:
-          note ||
-          `Site build accepted & launched LIVE for ${client.businessName} (${client.domain})!${
-            unlockedCoupon
-              ? ` Referrer's 50%-off maintenance coupon (${unlockedCoupon.code}) has been issued.`
-              : ''
-          }`,
+        body: `${client.buildStatusNote}${
+          unlockedCoupon
+            ? ` Referrer's 50%-off maintenance coupon (${unlockedCoupon.code}) has been issued.`
+            : ''
+        }`,
         category: 'build_approval',
         createdAt: formatTimestamp(),
       });
+
+      const kickoffRule = getAutomationRule('build_kickoff');
+      if (kickoffRule?.enabled && (client.portalLoginEmail || client.email)) {
+        const targetEmail = client.portalLoginEmail || client.email || '';
+        const subject = renderEmailTemplate(kickoffRule.subjectTemplate, {
+          businessName: client.businessName,
+          contactName: client.contactName || client.businessName,
+        });
+        const body = renderEmailTemplate(kickoffRule.bodyTemplate, {
+          businessName: client.businessName,
+          contactName: client.contactName || client.businessName,
+        });
+        await dispatchEmail({
+          to: targetEmail,
+          subject,
+          body,
+          channel: 'auto_email',
+          trigger: 'build_kickoff',
+        });
+      }
     }
 
     return res.json({ client, unlockedCoupon });
+  });
+
+  // Owner updates live 5-stage build status (ONLY allowed after build has been marked accepted)
+  app.patch('/api/owner/clients/:id/build-status', requireOwnerAuth, (req, res) => {
+    const ownerUser = (req as express.Request & { ownerUser?: string }).ownerUser || 'Owner';
+    const client = agencyClients.find((c) => c.id === req.params.id);
+    if (!client) return res.status(404).json({ error: 'Business not found.' });
+
+    if (!client.buildAccepted) {
+      return res.status(400).json({
+        error: 'Mark this business build as Accepted first before updating its live build stage.',
+      });
+    }
+
+    const rawStage = typeof req.body?.buildStage === 'string' ? req.body.buildStage.trim() : '';
+    if (!isValidBuildPipelineStage(rawStage) || rawStage === 'awaiting_acceptance') {
+      return res.status(400).json({
+        error:
+          'Choose a valid build status: queued, build_started, finalizing_qa, completed, or published.',
+      });
+    }
+
+    const queuePosition =
+      typeof req.body?.queuePosition === 'number' && Number.isFinite(req.body.queuePosition)
+        ? Math.max(1, Math.min(999, Math.floor(req.body.queuePosition)))
+        : client.queuePosition && client.queuePosition >= 1
+        ? client.queuePosition
+        : 1;
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 400) : '';
+
+    client.buildStage = rawStage as BuildPipelineStage;
+    client.queuePosition = rawStage === 'queued' ? queuePosition : 0;
+    client.buildStatusNote = note || getBuildStageDisplay({
+      buildAccepted: true,
+      buildStage: rawStage as BuildPipelineStage,
+      queuePosition,
+    }).detail;
+    client.buildStatusUpdatedAt = formatTimestamp();
+    client.status =
+      rawStage === 'published' ? 'live' : rawStage === 'queued' ? 'onboarding' : 'building';
+
+    const display = getBuildStageDisplay({
+      buildAccepted: true,
+      buildStage: client.buildStage,
+      queuePosition: client.queuePosition,
+    });
+
+    directMessages.push({
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: client.id,
+      clientName: client.businessName,
+      referralCode: client.referralCode || '',
+      senderRole: 'system',
+      senderName: ownerUser,
+      body: `Build Status Updated → ${display.label}.${note ? ` Note: ${note}` : ''}`,
+      category: 'build_approval',
+      createdAt: formatTimestamp(),
+    });
+
+    return res.json({ client, buildStatus: display });
+  });
+
+  // --- GATED CLIENT PORTAL AUTH & ACCOUNT API (UNLOCKED ONLY AFTER CONTRACT + AUTOPAY + LOGIN) ---
+
+  app.post('/api/client/login', (req, res) => {
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Enter your Client Portal login email and password.' });
+    }
+
+    const cred = clientCredentials.get(email);
+    if (!cred || !verifyPasswordScrypt(password, cred.passwordHash)) {
+      return res.status(401).json({
+        error:
+          'Invalid Client Portal credentials. Client logins are created through the contract & autopay link emailed by Aubain Design and Digital.',
+      });
+    }
+
+    const client = agencyClients.find((c) => c.id === cred.clientId);
+    if (!client || !client.portalAccessUnlocked) {
+      return res.status(403).json({
+        error: 'Client Portal access is not active for this account yet.',
+      });
+    }
+
+    const token = signClientToken(client.id, email);
+    return res.json({
+      token,
+      snapshot: buildClientPortalSnapshot(client),
+    });
+  });
+
+  app.post('/api/client/logout', requireClientAuth, (req, res) => {
+    const token = (req as express.Request & { clientToken?: string }).clientToken;
+    if (token) revokedTokens.add(token);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/client/me', requireClientAuth, (req, res) => {
+    const clientId = (req as express.Request & { clientId?: string }).clientId;
+    const client = agencyClients.find((c) => c.id === clientId);
+    if (!client) {
+      return res.status(404).json({ error: 'Client account not found.' });
+    }
+    return res.json({ snapshot: buildClientPortalSnapshot(client) });
+  });
+
+  // Enforce 12-month contract early cancellation full-balance payoff
+  app.post('/api/client/early-cancel', requireClientAuth, (req, res) => {
+    const clientId = (req as express.Request & { clientId?: string }).clientId;
+    const client = agencyClients.find((c) => c.id === clientId);
+    if (!client) return res.status(404).json({ error: 'Client account not found.' });
+
+    const confirmFullBalancePayoff = Boolean(req.body?.confirmFullBalancePayoff);
+    const sub = buildClientSubscriptionFromAgencyClient(client);
+    const payoff = calculateEarlyCancellationPayoff(sub);
+
+    if (payoff.requiresFullPayoff && !confirmFullBalancePayoff) {
+      return res.status(400).json({
+        error: `Early cancellation of a 12-month contract requires paying the remaining balance of $${payoff.remainingBalance.toFixed(2)} in full.`,
+        payoff,
+      });
+    }
+
+    if (payoff.requiresFullPayoff) {
+      client.contractCancelledEarly = true;
+      client.earlyPayoffAmount = payoff.remainingBalance;
+      client.monthsPaid = payoff.totalMonths;
+      client.maintenanceActive = false;
+      client.monthlyMrr = 0;
+
+      gatewayTransactions.unshift({
+        id: `tx_payoff_${crypto.randomBytes(3).toString('hex')}`,
+        businessName: client.businessName,
+        billingEmail: client.portalLoginEmail || client.email || '',
+        planId: client.planId,
+        planName: `12-Month Contract Early Cancellation Payoff (${payoff.remainingMonths} mo remaining)`,
+        amount: payoff.remainingBalance,
+        monthlyAmount: 0,
+        maintenanceActive: false,
+        maintenanceMonthlyAmount: 0,
+        cardBrand: client.cardBrand || 'Visa',
+        cardLast4: client.cardLast4 || '4242',
+        gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+        sessionRef: `payoff_${crypto.randomBytes(4).toString('hex')}`,
+        createdAt: formatToday(),
+      });
+
+      directMessages.push({
+        id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+        clientId: client.id,
+        clientName: client.businessName,
+        referralCode: client.referralCode || '',
+        senderRole: 'system',
+        senderName: 'Billing',
+        body: `12-month contract early cancellation processed. Full remaining balance of $${payoff.remainingBalance.toFixed(2)} billed to Autopay card (${client.cardBrand || 'Visa'} •••• ${client.cardLast4 || '4242'}).`,
+        category: 'contract',
+        createdAt: formatTimestamp(),
+      });
+    } else {
+      client.maintenanceActive = false;
+      client.monthlyMrr = 0;
+    }
+
+    return res.json({
+      ok: true,
+      payoffCharged: payoff.remainingBalance,
+      snapshot: buildClientPortalSnapshot(client),
+    });
+  });
+
+  // Post-contract / Outright $50/mo maintenance toggle (locked during active 12-month contract)
+  app.post('/api/client/maintenance', requireClientAuth, (req, res) => {
+    const clientId = (req as express.Request & { clientId?: string }).clientId;
+    const client = agencyClients.find((c) => c.id === clientId);
+    if (!client) return res.status(404).json({ error: 'Client account not found.' });
+
+    const enabled = Boolean(req.body?.enabled);
+    const sub = buildClientSubscriptionFromAgencyClient(client);
+    const payoff = calculateEarlyCancellationPayoff(sub);
+
+    if (!enabled && !payoff.canCancelMaintenanceAnytime) {
+      return res.status(400).json({
+        error:
+          'Website maintenance is included during your 12-month contract and can only be canceled once the 12-month contract is completed (or paid in full).',
+      });
+    }
+
+    client.maintenanceActive = enabled;
+    client.maintenanceMonthlyAmount = enabled ? MAINTENANCE_MONTHLY_RATE : 0;
+    if (client.planId === 'outright_build' || payoff.isComplete) {
+      client.monthlyMrr = enabled ? MAINTENANCE_MONTHLY_RATE : 0;
+    }
+
+    return res.json({
+      ok: true,
+      snapshot: buildClientPortalSnapshot(client),
+    });
   });
 
   app.delete('/api/owner/clients/:id', requireOwnerAuth, (req, res) => {

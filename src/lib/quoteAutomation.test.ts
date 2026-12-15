@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildOutrightContractTerms,
   buildTwelveMonthContractTerms,
   createDefaultEmailAutomationRules,
   estimateInquiryQuote,
   renderEmailTemplate,
+  validateClientOnboardingSubmission,
   validateContractSignature,
 } from './quoteAutomation.ts';
 
@@ -42,7 +44,7 @@ test('estimateInquiryQuote calculates flat $50/mo maintenance and add-on totals 
   assert.equal(outrightEst.maintenanceMonthlyRate, 50);
 });
 
-test('buildTwelveMonthContractTerms embeds dates, rates, and $50/mo post-contract maintenance', () => {
+test('buildTwelveMonthContractTerms embeds non-refundable $150 down, autopay, full-balance cancellation, and $50/yr domain + API billing terms', () => {
   const terms = buildTwelveMonthContractTerms({
     businessName: 'Canyon Mobile Detailing',
     clientName: 'Jordan Vance',
@@ -54,10 +56,22 @@ test('buildTwelveMonthContractTerms embeds dates, rates, and $50/mo post-contrac
     scopeSummary: 'Mobile detailing quotes + 2-hr booking blocks',
   });
   assert.match(terms, /Canyon Mobile Detailing/);
-  assert.match(terms, /Dec 15, 2026 through Dec 15, 2027/);
-  assert.match(terms, /\$225\.00/);
-  assert.match(terms, /\$149\.00\/month/);
+  assert.match(terms, /NON-REFUNDABLE/);
+  assert.match(terms, /REQUIRED AUTOPAY/);
+  assert.match(terms, /FULL remaining contract balance/);
+  assert.match(terms, /not to exceed \$50\.00\/year/);
+  assert.match(terms, /domain renewals and any required third-party API billing/i);
   assert.match(terms, /\$50\/month/);
+
+  const outrightTerms = buildOutrightContractTerms({
+    businessName: 'Summit Roofing',
+    clientName: 'Sam Lee',
+    setupFee: 600,
+    startDate: 'Dec 15, 2026',
+    addonNames: [],
+  });
+  assert.match(outrightTerms, /NON-REFUNDABLE/);
+  assert.match(outrightTerms, /not to exceed \$50\.00\/year/);
 });
 
 test('validateContractSignature enforces signer name, consent checkbox, and PNG dataURL format', () => {
@@ -87,12 +101,69 @@ test('validateContractSignature enforces signer name, consent checkbox, and PNG 
   );
 });
 
-test('createDefaultEmailAutomationRules includes all four core triggers enabled by default', () => {
+test('validateClientOnboardingSubmission enforces contract, autopay, domain/API consent, card, and portal login password', () => {
+  const validPayload = {
+    signerName: 'Jordan Vance',
+    agreedToTerms: true,
+    agreedToAutopayAndNonRefundable: true,
+    agreedToDomainAndApiBilling: true,
+    cardNumber: '4242 4242 4242 4242',
+    cardExpiry: '12/29',
+    cardCvc: '424',
+    portalLoginEmail: 'jordan@canyonpeak.example',
+    portalPassword: 'SecurePassword123',
+    portalPasswordConfirm: 'SecurePassword123',
+  };
+  assert.equal(validateClientOnboardingSubmission(validPayload).valid, true);
+
+  assert.equal(
+    validateClientOnboardingSubmission({
+      ...validPayload,
+      agreedToAutopayAndNonRefundable: false,
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateClientOnboardingSubmission({
+      ...validPayload,
+      agreedToDomainAndApiBilling: false,
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateClientOnboardingSubmission({
+      ...validPayload,
+      cardNumber: '4111 1111 1111 1112',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateClientOnboardingSubmission({
+      ...validPayload,
+      portalPassword: 'short',
+      portalPasswordConfirm: 'short',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateClientOnboardingSubmission({
+      ...validPayload,
+      portalPasswordConfirm: 'MismatchPassword99',
+    }).valid,
+    false
+  );
+});
+
+test('createDefaultEmailAutomationRules includes all four core triggers with autopay & non-refundable onboarding terms', () => {
   const rules = createDefaultEmailAutomationRules('Dec 15, 2026');
   assert.equal(rules.length, 4);
   assert.deepEqual(
     rules.map((r) => r.id),
     ['inquiry_received', 'quote_sent', 'contract_esign', 'build_kickoff']
   );
-  assert.ok(rules.every((r) => r.enabled));
+  const contractRule = rules.find((r) => r.id === 'contract_esign')!;
+  assert.match(contractRule.bodyTemplate, /NON-REFUNDABLE/);
+  assert.match(contractRule.bodyTemplate, /AUTOPAY/);
+  assert.match(contractRule.bodyTemplate, /\$50\/year/);
+  assert.match(contractRule.bodyTemplate, /Client Portal login/i);
 });

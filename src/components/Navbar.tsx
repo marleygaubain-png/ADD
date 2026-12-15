@@ -92,26 +92,28 @@ export function Navbar({
           {user ? (
             <button
               type="button"
+              data-testid="navbar-client-portal-btn"
               onClick={() => onNavigateView(currentView === 'dashboard' ? 'marketing' : 'dashboard')}
-              className="px-2.5 sm:px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0"
+              className="px-2.5 sm:px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {currentView === 'dashboard' ? (
                 'View Website'
               ) : (
                 <>
-                  <span className="sm:hidden">Dashboard</span>
-                  <span className="hidden sm:inline">Client Dashboard</span>
+                  <span className="sm:hidden">Portal</span>
+                  <span className="hidden sm:inline">My Client Portal</span>
                 </>
               )}
             </button>
           ) : (
             <button
               type="button"
+              data-testid="navbar-client-login-btn"
               onClick={onOpenAuth}
-              className="px-2.5 sm:px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0"
+              className="px-2.5 sm:px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="sm:hidden">Account</span>
-              <span className="hidden sm:inline">My Account</span>
+              <span className="sm:hidden">Client Login</span>
+              <span className="hidden sm:inline">Client Portal Login</span>
             </button>
           )}
 

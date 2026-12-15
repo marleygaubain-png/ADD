@@ -24,10 +24,16 @@ import {
   getDeliverableCategoryLabel,
   isPreviewableImageMime,
 } from '../lib/deliverables';
+import {
+  BUILD_PIPELINE_STAGES,
+  INCLUDED_DOMAIN_MAX_ANNUAL,
+  getBuildStageDisplay,
+} from '../lib/contract';
 import { MAINTENANCE_MONTHLY_RATE, PACKAGE_ADDONS_MAP, formatCurrency } from '../lib/pricing';
 import { SITE_MEDIA_CATEGORIES } from '../lib/quoteAutomation';
 import type {
   AgencyClient,
+  BuildPipelineStage,
   ClientDeliverable,
   ClientSiteContent,
   ClientSiteService,
@@ -100,10 +106,25 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
   const [uploadingDeliv, setUploadingDeliv] = useState(false);
   const [delivError, setDelivError] = useState<string | null>(null);
 
-  // Direct message state
+  // Direct message & live build pipeline state
   const [msgText, setMsgText] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
   const [acceptBusy, setAcceptBusy] = useState<string | null>(null);
+  const [stageSelect, setStageSelect] = useState<BuildPipelineStage>(
+    client.buildStage && client.buildStage !== 'awaiting_acceptance' ? client.buildStage : 'queued'
+  );
+  const [queuePosInput, setQueuePosInput] = useState(String(client.queuePosition || 1));
+  const [statusNoteInput, setStatusNoteInput] = useState('');
+  const [updatingStage, setUpdatingStage] = useState(false);
+
+  useEffect(() => {
+    if (client.buildStage && client.buildStage !== 'awaiting_acceptance') {
+      setStageSelect(client.buildStage);
+    }
+    if (client.queuePosition && client.queuePosition >= 1) {
+      setQueuePosInput(String(client.queuePosition));
+    }
+  }, [client.buildStage, client.queuePosition]);
 
   useEffect(() => {
     setHeroHeadline(siteContent.heroHeadline);
@@ -327,18 +348,25 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({
+          action,
+          queuePosition: Math.max(1, parseInt(queuePosInput, 10) || 1),
+        }),
       });
       const data = await res.json();
       if (res.ok) {
         if (action === 'accept_build') {
           onBanner(
             data.unlockedCoupon
-              ? `Build accepted & launched LIVE for ${client.businessName}! Issued 50%-off maintenance reward (${data.unlockedCoupon.code}).`
-              : `Build accepted & marked LIVE for ${client.businessName}!`
+              ? `Build ACCEPTED for ${client.businessName} (Queue #${
+                  data.client.queuePosition || 1
+                })! Issued 50%-off maintenance reward (${data.unlockedCoupon.code}).`
+              : `Build ACCEPTED for ${client.businessName} (Queue #${
+                  data.client.queuePosition || 1
+                })! Live 5-stage build tracker is now unlocked.`
           );
         } else {
-          onBanner(`Customer accepted for ${client.businessName}. Build workspace moved to active engineering.`);
+          onBanner(`Customer accepted for ${client.businessName}.`);
         }
         await onRefresh();
       }
@@ -346,6 +374,42 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
       setAcceptBusy(null);
     }
   };
+
+  const handleSaveBuildStage = async () => {
+    setUpdatingStage(true);
+    try {
+      const res = await fetch(`/api/owner/clients/${client.id}/build-status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          buildStage: stageSelect,
+          queuePosition: Math.max(1, parseInt(queuePosInput, 10) || 1),
+          note: statusNoteInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setStatusNoteInput('');
+        onBanner(
+          `Updated ${client.businessName} live build status → ${data.buildStatus?.label || stageSelect}`
+        );
+        await onRefresh();
+      } else {
+        onBanner(data.error || 'Could not update build status.');
+      }
+    } finally {
+      setUpdatingStage(false);
+    }
+  };
+
+  const buildStageInfo = getBuildStageDisplay({
+    buildAccepted: client.buildAccepted,
+    buildStage: client.buildStage,
+    queuePosition: client.queuePosition,
+  });
 
   return (
     <div className="space-y-6" data-testid="business-site-workspace">
@@ -370,7 +434,7 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
                 </span>
               )}
               <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                {client.status}
+                {buildStageInfo.label}
               </span>
             </div>
             <p className="text-sm text-slate-300 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -380,6 +444,16 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
               </span>
               <span>{client.city}</span>
               <span>Plan: {client.planName}</span>
+              {client.autopayEnabled && (
+                <span className="text-emerald-300">
+                  Autopay: {client.cardBrand || 'Card'} •••• {client.cardLast4 || '4242'}
+                </span>
+              )}
+              {client.domainApiBillingAuthorized && (
+                <span className="text-sky-300">
+                  URL ≤${client.domainAllowanceAnnual || INCLUDED_DOMAIN_MAX_ANNUAL}/yr + API Auth
+                </span>
+              )}
               {client.referralCode && (
                 <span className="font-mono text-sky-300">Code: {client.referralCode}</span>
               )}
@@ -387,36 +461,71 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {!client.customerAccepted && (
-              <button
-                type="button"
-                disabled={acceptBusy !== null}
-                onClick={() => handleAcceptAction('accept_customer')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#070B14] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Accept Customer
-              </button>
-            )}
             {!client.buildAccepted ? (
               <button
                 type="button"
                 disabled={acceptBusy !== null}
                 data-testid="workspace-accept-build-btn"
                 onClick={() => handleAcceptAction('accept_build')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#070B14] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#070B14] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-50"
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Accept Build &amp; Launch Live
+                <ShieldCheck className="w-4 h-4" />
+                Accept Build &amp; Unlock Status Pipeline
               </button>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Build Accepted &amp; Live
+                Build Accepted · Step {buildStageInfo.stepIndex}/5
               </span>
             )}
           </div>
         </div>
+
+        {/* Live 5-Stage Build Status Pipeline Controls (Unlocked after Build Accepted) */}
+        {client.buildAccepted && (
+          <div className="mt-4 pt-4 border-t border-slate-800 flex flex-wrap items-center gap-2.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400 shrink-0">
+              Live Build Stage:
+            </span>
+            <select
+              aria-label="Workspace build stage"
+              value={stageSelect}
+              onChange={(e) => setStageSelect(e.target.value as BuildPipelineStage)}
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-white"
+            >
+              {BUILD_PIPELINE_STAGES.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label}
+                </option>
+              ))}
+            </select>
+            {stageSelect === 'queued' && (
+              <input
+                type="number"
+                min={1}
+                value={queuePosInput}
+                onChange={(e) => setQueuePosInput(e.target.value)}
+                className="w-20 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-mono text-white"
+                placeholder="Pos #"
+              />
+            )}
+            <input
+              type="text"
+              value={statusNoteInput}
+              onChange={(e) => setStatusNoteInput(e.target.value)}
+              placeholder="Status update note visible to client..."
+              className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-400"
+            />
+            <button
+              type="button"
+              disabled={updatingStage}
+              onClick={handleSaveBuildStage}
+              className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#070B14] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {updatingStage ? 'Updating...' : 'Push Live Status'}
+            </button>
+          </div>
+        )}
 
         {/* Sub-tab Navigation */}
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-slate-800">

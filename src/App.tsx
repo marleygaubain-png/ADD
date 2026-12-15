@@ -51,12 +51,16 @@ import {
 } from './lib/portalRoute';
 import type {
   AddonId,
+  AgencyClient,
   AppView,
   BookingEngineConfig,
   ClientDeliverable,
+  ClientPortalBuildStatus,
+  ClientPortalSnapshot,
   DashboardTab,
   DigitalContract,
   DirectMessage,
+  EarlyCancellationPayoffSummary,
   InvoiceRecord,
   MaintenanceCoupon,
   MaintenanceStatus,
@@ -106,6 +110,13 @@ export default function App() {
   // Private Owner Portal session stored strictly in React memory (never localStorage/sessionStorage)
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [ownerUsername, setOwnerUsername] = useState<string | null>(null);
+
+  // Authenticated Invite-Only Client Portal session (stored strictly in React memory)
+  const [clientToken, setClientToken] = useState<string | null>(null);
+  const [clientAccount, setClientAccount] = useState<AgencyClient | null>(null);
+  const [clientBuildStatus, setClientBuildStatus] = useState<ClientPortalBuildStatus | null>(null);
+  const [clientEarlyPayoff, setClientEarlyPayoff] =
+    useState<EarlyCancellationPayoffSummary | null>(null);
 
   // Customer-only Account State (strictly isolated to THIS customer's ADD contract, billing, add-ons, deliverables, messages, and rewards)
   const [engine, setEngine] = useState<BookingEngineConfig>(() =>
@@ -236,6 +247,63 @@ export default function App() {
     []
   );
 
+  const applyClientPortalSnapshot = useCallback(
+    (token: string, snapshot: ClientPortalSnapshot, navigateToPortal = true) => {
+      setClientToken(token);
+      setUser(snapshot.user);
+      setClientAccount(snapshot.client);
+      setSubscription(snapshot.subscription);
+      setInvoices(snapshot.invoices || []);
+      setClientContracts(snapshot.contracts || []);
+      setApiDeliverables(snapshot.deliverables || []);
+      setDirectMessages(snapshot.messages || []);
+      setReferrals(snapshot.referrals || []);
+      setApiCoupons(snapshot.coupons || []);
+      setClientBuildStatus(snapshot.buildStatus);
+      setClientEarlyPayoff(snapshot.earlyPayoff);
+      setFirestoreCoupons([]);
+      setFirestoreDeliverables([]);
+      setEngine((prev) => ({
+        ...prev,
+        businessName: snapshot.client.businessName || prev.businessName,
+      }));
+      if (navigateToPortal) {
+        setProposalToken(null);
+        if (typeof window !== 'undefined') {
+          const cleanUrl = buildCleanSiteUrl(window.location.pathname, window.location.search);
+          window.history.replaceState(null, '', cleanUrl);
+        }
+        setDashboardTab('overview');
+        setView('dashboard');
+      }
+    },
+    []
+  );
+
+  const refreshAuthenticatedClientPortal = useCallback(async () => {
+    if (!clientToken) return;
+    try {
+      const res = await fetch('/api/client/me', {
+        headers: { Authorization: `Bearer ${clientToken}` },
+      });
+      if (res.status === 401) {
+        setClientToken(null);
+        setClientAccount(null);
+        setClientBuildStatus(null);
+        setClientEarlyPayoff(null);
+        setUser(null);
+        setView('marketing');
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data?.snapshot) {
+        applyClientPortalSnapshot(clientToken, data.snapshot as ClientPortalSnapshot, false);
+      }
+    } catch {
+      // Keep last synced client snapshot on transient error
+    }
+  }, [clientToken, applyClientPortalSnapshot]);
+
   // Sync standalone /#owner, /#proposal/<token>, AND multi-page marketing hashes
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -320,7 +388,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  // Listen to real Firebase Auth state
+  // Listen to real Firebase Auth state (only overrides if no gated client portal token is active)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
@@ -335,21 +403,21 @@ export default function App() {
         };
         try {
           const synced = await ensureUserProfile(baseProfile);
-          setUser(synced);
+          setUser((prev) => (clientToken ? prev : synced));
         } catch {
-          setUser(baseProfile);
+          setUser((prev) => (clientToken ? prev : baseProfile));
         }
       } else {
-        setUser((prev) => (prev?.isDemo ? prev : null));
+        setUser((prev) => (prev?.isDemo || clientToken ? prev : null));
       }
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [clientToken]);
 
-  // Subscribe strictly to THIS customer's own Firestore account data
+  // Subscribe strictly to THIS customer's own Firestore account data (when using Firebase Auth)
   useEffect(() => {
-    if (!authReady || !user || user.isDemo) return;
+    if (!authReady || !user || user.isDemo || clientToken) return;
 
     const uid = user.uid;
     const unsubscribe = subscribeWorkspaceData({
@@ -369,11 +437,15 @@ export default function App() {
     });
 
     return unsubscribe;
-  }, [authReady, user?.uid, user?.isDemo]);
+  }, [authReady, user?.uid, user?.isDemo, clientToken]);
 
-  // Sync client-scoped referral progress, owner-uploaded deliverables, direct messages, and contracts
+  // Sync client-scoped referral progress, deliverables, messages, contracts, and live build status
   useEffect(() => {
     if (!user || view !== 'dashboard') return;
+    if (clientToken) {
+      void refreshAuthenticatedClientPortal();
+      return;
+    }
     void refreshRewards(clientReferralCode);
     void refreshDeliverables({
       referralCode: clientReferralCode,
@@ -396,7 +468,9 @@ export default function App() {
     engine.businessName,
     view,
     dashboardTab,
+    clientToken,
     clientReferralCode,
+    refreshAuthenticatedClientPortal,
     refreshRewards,
     refreshDeliverables,
     refreshDirectMessages,
@@ -490,20 +564,34 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    if (user && !user.isDemo) {
-      await signOut(auth);
+    if (clientToken) {
+      await fetch('/api/client/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${clientToken}` },
+      }).catch(() => {});
+    } else if (user && !user.isDemo) {
+      await signOut(auth).catch(() => {});
     }
+    setClientToken(null);
+    setClientAccount(null);
+    setClientBuildStatus(null);
+    setClientEarlyPayoff(null);
     setUser(null);
     setFirestoreCoupons([]);
     setFirestoreDeliverables([]);
     setView('marketing');
   };
 
+  // Public visitors cannot self-serve pay; only approved logged-in clients can order add-ons
   const handleSelectSubscriptionPlan = (
     planId: PlanId,
     initialAddons: AddonId[] = [],
     initialMaintenance = true
   ) => {
+    if (!user) {
+      handleNavigatePage('pricing');
+      return;
+    }
     setGatewayPlanId(planId);
     setGatewayInitialAddons(normalizeAddonIds(initialAddons));
     setGatewayInitialMaintenance(initialMaintenance);
@@ -817,8 +905,42 @@ export default function App() {
     return redeemedCoupon;
   };
 
-  const handleToggleSubscriptionStatus = async (status: 'active' | 'canceled') => {
+  const handleEarlyCancelContract = async (confirmFullBalancePayoff: boolean) => {
+    if (clientToken) {
+      const res = await fetch('/api/client/early-cancel', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${clientToken}`,
+        },
+        body: JSON.stringify({ confirmFullBalancePayoff }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to process early contract cancellation.');
+      }
+      if (data.snapshot) {
+        applyClientPortalSnapshot(clientToken, data.snapshot as ClientPortalSnapshot, false);
+      }
+      return;
+    }
+
+    if (!confirmFullBalancePayoff) {
+      throw new Error('Confirm full remaining balance payoff to cancel an active 12-month contract.');
+    }
     if (user && !user.isDemo) {
+      await updateSubscriptionStatus(user.uid, 'canceled');
+    } else {
+      setSubscription((prev) => (prev ? { ...prev, status: 'canceled', monthlyAmount: 0 } : prev));
+    }
+  };
+
+  const handleToggleSubscriptionStatus = async (status: 'active' | 'canceled') => {
+    if (status === 'canceled' && subscription?.planId === 'growth_plan') {
+      await handleEarlyCancelContract(true);
+      return;
+    }
+    if (user && !user.isDemo && !clientToken) {
       await updateSubscriptionStatus(user.uid, status);
     } else {
       setSubscription((prev) => (prev ? { ...prev, status } : prev));
@@ -827,6 +949,25 @@ export default function App() {
 
   const handleToggleMaintenance = async (enabled: boolean) => {
     if (!subscription) return;
+    if (clientToken) {
+      const res = await fetch('/api/client/maintenance', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${clientToken}`,
+        },
+        body: JSON.stringify({ enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to update Website Maintenance right now.');
+      }
+      if (data.snapshot) {
+        applyClientPortalSnapshot(clientToken, data.snapshot as ClientPortalSnapshot, false);
+      }
+      return;
+    }
+
     const isOutright = subscription.planId === 'outright_build';
     const nextMaintenanceStatus: MaintenanceStatus = !enabled
       ? 'canceled'
@@ -864,7 +1005,11 @@ export default function App() {
 
   if (view === 'proposal' && proposalToken) {
     return (
-      <ProposalSignView token={proposalToken} onExitToSite={handleLeaveOwnerPortal} />
+      <ProposalSignView
+        token={proposalToken}
+        onExitToSite={handleLeaveOwnerPortal}
+        onOnboardingComplete={(tok, snap) => applyClientPortalSnapshot(tok, snap, true)}
+      />
     );
   }
 
@@ -896,6 +1041,9 @@ export default function App() {
           activeTab={dashboardTab}
           onChangeTab={setDashboardTab}
           businessName={user.businessName || engine.businessName || 'My Business'}
+          clientAccount={clientAccount}
+          buildStatus={clientBuildStatus}
+          earlyPayoff={clientEarlyPayoff}
           subscription={subscription}
           invoices={invoices}
           deliverables={deliverables}
@@ -905,21 +1053,29 @@ export default function App() {
           referrals={referrals}
           coupons={coupons}
           onRedeemCoupon={handleRedeemCoupon}
-          onRefreshRewards={() => refreshRewards(clientReferralCode)}
+          onRefreshRewards={() =>
+            clientToken ? refreshAuthenticatedClientPortal() : refreshRewards(clientReferralCode)
+          }
           onRefreshDeliverables={() =>
-            refreshDeliverables({
-              referralCode: clientReferralCode,
-              email: user.email,
-              ownerId: user.uid,
-            })
+            clientToken
+              ? refreshAuthenticatedClientPortal()
+              : refreshDeliverables({
+                  referralCode: clientReferralCode,
+                  email: user.email,
+                  ownerId: user.uid,
+                })
           }
           onRefreshMessages={() =>
-            refreshDirectMessages({
-              referralCode: clientReferralCode,
-              email: user.email,
-              ownerId: user.uid,
-            })
+            clientToken
+              ? refreshAuthenticatedClientPortal()
+              : refreshDirectMessages({
+                  referralCode: clientReferralCode,
+                  email: user.email,
+                  ownerId: user.uid,
+                })
           }
+          onRefreshClientPortal={refreshAuthenticatedClientPortal}
+          onEarlyCancelContract={handleEarlyCancelContract}
           onSendClientMessage={handleSendClientMessage}
           onOpenProposal={handleOpenProposal}
           onUpdateProfileAndPhone={handleUpdateProfileAndPhone}
@@ -960,8 +1116,11 @@ export default function App() {
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onGoogleSignIn={handleGoogleSignIn}
-        onEnterDemoMode={handleEnterDemoMode}
+        onClientLoginSuccess={(tok, snap) => applyClientPortalSnapshot(tok, snap, true)}
+        onGoToInquiry={() => {
+          setAuthModalOpen(false);
+          handleNavigatePage('pricing');
+        }}
       />
 
       <SubscriptionGatewayModal
