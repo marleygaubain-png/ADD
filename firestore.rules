@@ -182,6 +182,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidTestimonialReview(data) {
+      return data.keys().hasAll([
+        'authorUid', 'authorName', 'businessName', 'source',
+        'rating', 'title', 'comment', 'verified', 'published', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'businessName', 'source',
+          'rating', 'title', 'comment', 'verified', 'published', 'createdAt'
+        ])
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+        && data.source in ['google', 'website']
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.comment is string && data.comment.size() >= 10 && data.comment.size() <= 800
+        && data.verified is bool
+        && data.published is bool
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Admins registry (read own doc only, no client writes)
@@ -358,6 +379,26 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
       allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+
+    // 8. Public Published Client Testimonials (Google Reviews & Website Reviews — Zero PII)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidTestimonialReview(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().published == true
+        && (isAdmin() || (incoming().source == 'website' && incoming().verified == false))
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reviewId)
+        && isValidTestimonialReview(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'published', 'title', 'comment']);
+      allow delete: if isAdmin() && isValidId(reviewId);
     }
   }
 }

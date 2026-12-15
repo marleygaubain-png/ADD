@@ -186,6 +186,35 @@
         "gatewayMode",
         "createdAt"
       ]
+    },
+    "TestimonialReview": {
+      "title": "TestimonialReview",
+      "description": "Public non-PII client review displayed on the Testimonials page (Google Reviews and Website Reviews).",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "enum": ["google", "website"] },
+        "rating": { "type": "number" },
+        "title": { "type": "string", "maxLength": 120 },
+        "comment": { "type": "string", "maxLength": 800 },
+        "verified": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "businessName",
+        "source",
+        "rating",
+        "title",
+        "comment",
+        "verified",
+        "published",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -212,6 +241,10 @@
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/InvoiceRecord" },
       "description": "Immutable billing receipts scoped by ownerId."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/TestimonialReview" },
+      "description": "Public published client testimonials (Google and Website reviews) with verified-user creation and admin moderation."
     }
   }
 }

@@ -344,8 +344,8 @@ export function Dashboard({
               className="flex items-center gap-3 text-left min-w-0"
             >
               <img
-                src="/src/assets/images/add_3d_logo_1797310468073.jpg"
-                alt="Aubain Design and Digital 3D logo"
+                src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
+                alt="Aubain Design and Digital gaming emblem logo"
                 referrerPolicy="no-referrer"
                 className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/50 bg-[#070B14] shrink-0"
               />

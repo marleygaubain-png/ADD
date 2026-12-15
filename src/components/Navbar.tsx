@@ -17,6 +17,7 @@ const NAV_PAGES: { id: MarketingPage; label: string; hash: string }[] = [
   { id: 'simulator', label: 'Live Simulator', hash: '#simulator' },
   { id: 'features', label: 'Features', hash: '#features' },
   { id: 'case-study', label: 'Case Study', hash: '#case-study' },
+  { id: 'testimonials', label: 'Testimonials', hash: '#testimonials' },
 ];
 
 export function Navbar({
@@ -47,8 +48,8 @@ export function Navbar({
           className="flex items-center gap-2 sm:gap-3 whitespace-nowrap shrink-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] rounded-xl"
         >
           <img
-            src="/src/assets/images/add_3d_logo_1797310468073.jpg"
-            alt="Aubain Design and Digital 3D logo"
+            src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
+            alt="Aubain Design and Digital gaming emblem logo"
             referrerPolicy="no-referrer"
             className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl object-cover ring-1 ring-[#38BDF8]/40 bg-[#070B14] shadow-md shadow-[#2563EB]/20 shrink-0"
           />

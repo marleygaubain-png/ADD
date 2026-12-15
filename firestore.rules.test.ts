@@ -54,4 +54,7 @@ test('Firestore rules block Dirty Dozen attack classes', () => {
   // 9. Agency leads strictly isolated from client accounts
   assert.match(rules, /match \/leads\/\{leadId\}[\s\S]*?allow get:\s*if isAdmin\(\)/);
   assert.match(rules, /match \/leads\/\{leadId\}[\s\S]*?allow list:\s*if isAdmin\(\);/);
+  // 10. Reviews enforce published list gating and prevent non-admin self-verification
+  assert.match(rules, /match \/reviews\/\{reviewId\}[\s\S]*?allow list:\s*if resource\.data\.published == true \|\| isAdmin\(\);/);
+  assert.ok(rules.includes("incoming().source == 'website' && incoming().verified == false"));
 });

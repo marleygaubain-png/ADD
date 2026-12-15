@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { LiveSimulator } from './LiveSimulator';
 import { HeroScene3D } from './HeroScene3D';
+import { TestimonialsPage } from './TestimonialsPage';
+import { ContactPage } from './ContactPage';
 import {
   BUSINESS_TYPE_OPTIONS,
   DAY_ONE_STARTER_ADDONS,
@@ -1506,6 +1508,46 @@ export function MarketingSite({
             </div>
           </section>
         )}
+
+        {/* ================================================================= */}
+        {/* PAGE 6: TESTIMONIALS — GOOGLE REVIEWS & WEBSITE REVIEWS           */}
+        {/* ================================================================= */}
+        {activePage === 'testimonials' && (
+          <TestimonialsPage user={user} onNavigatePage={onNavigatePage} />
+        )}
+
+        {/* ================================================================= */}
+        {/* PAGE 7: CONTACT US                                                */}
+        {/* ================================================================= */}
+        {activePage === 'contact' && <ContactPage onNavigatePage={onNavigatePage} />}
+      </div>
+
+      {/* DEDICATED BOTTOM-OF-PAGE CONTACT US TAB BAR */}
+      <div className="bg-[#F4F7FB] border-t border-[#DCE4F0]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 flex justify-center">
+          <div
+            role="tablist"
+            aria-label="Bottom Contact Navigation"
+            className="inline-flex items-end gap-2"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activePage === 'contact'}
+              data-testid="bottom-contact-tab"
+              onClick={() => onNavigatePage('contact')}
+              className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-t-2xl border-t border-x font-display font-bold text-sm sm:text-base transition-colors ${
+                activePage === 'contact'
+                  ? 'bg-[#070B14] border-[#38BDF8] text-[#38BDF8] shadow-lg'
+                  : 'bg-[#070B14] hover:bg-[#0F172A] border-[#1E293B] text-white'
+              }`}
+            >
+              <Mail className="w-4 h-4 text-[#38BDF8]" />
+              <span>Contact Us</span>
+              <ArrowRight className="w-4 h-4 text-[#38BDF8]" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* SHARED DARK OBSIDIAN FOOTER */}
@@ -1515,8 +1557,8 @@ export function MarketingSite({
             <div className="md:col-span-5 space-y-4">
               <div className="flex items-center gap-3.5">
                 <img
-                  src="/src/assets/images/add_3d_logo_1797310468073.jpg"
-                  alt="Aubain Design and Digital 3D logo"
+                  src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
+                  alt="Aubain Design and Digital gaming emblem logo"
                   referrerPolicy="no-referrer"
                   className="w-14 h-14 rounded-2xl object-cover ring-1 ring-[#38BDF8]/50 bg-[#070B14] shrink-0"
                 />
@@ -1545,6 +1587,8 @@ export function MarketingSite({
                     { id: 'simulator', label: 'Live Quote Simulator' },
                     { id: 'features', label: 'Features' },
                     { id: 'case-study', label: 'Featured Case Study' },
+                    { id: 'testimonials', label: 'Testimonials & Reviews' },
+                    { id: 'contact', label: 'Contact Us' },
                   ] as { id: MarketingPage; label: string }[]
                 ).map((item) => (
                   <li key={item.id}>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import addLogoAssetUrl from '../assets/images/add_3d_logo_1797310468073.jpg';
+import addLogoAssetUrl from '../assets/images/add_gaming_logo_1797324133389.jpg';
 import {
   MATERIAL_FINISHES,
   type MaterialFinishId,

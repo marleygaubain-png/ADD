@@ -36,6 +36,10 @@ test('parseMarketingPageFromHash maps each tab hash to its dedicated page', () =
   assert.equal(parseMarketingPageFromHash('#features'), 'features');
   assert.equal(parseMarketingPageFromHash('#case-study'), 'case-study');
   assert.equal(parseMarketingPageFromHash('#/case-study/'), 'case-study');
+  assert.equal(parseMarketingPageFromHash('#testimonials'), 'testimonials');
+  assert.equal(parseMarketingPageFromHash('#reviews'), 'testimonials');
+  assert.equal(parseMarketingPageFromHash('#contact'), 'contact');
+  assert.equal(parseMarketingPageFromHash('#contact-us'), 'contact');
 });
 
 test('buildCleanSiteUrl strips portal=owner while keeping unrelated query params', () => {

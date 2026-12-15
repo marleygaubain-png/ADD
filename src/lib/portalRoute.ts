@@ -33,6 +33,12 @@ export function parseMarketingPageFromHash(hash: string): MarketingPage {
       return 'features';
     case 'case-study':
       return 'case-study';
+    case 'testimonials':
+    case 'reviews':
+      return 'testimonials';
+    case 'contact':
+    case 'contact-us':
+      return 'contact';
     case 'home':
     case 'top':
     case '':

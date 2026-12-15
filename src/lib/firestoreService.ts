@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -22,6 +23,7 @@ import type {
   JobBooking,
   MaintenanceStatus,
   SubscriptionRecord,
+  TestimonialReview,
   UserProfile,
 } from '../types';
 
@@ -489,3 +491,62 @@ export function subscribeWorkspaceData(params: {
     unsubInvoices();
   };
 }
+
+export async function listPublishedReviews(): Promise<TestimonialReview[]> {
+  try {
+    const reviewsQuery = query(
+      collection(db, 'reviews'),
+      where('published', '==', true),
+      limit(50)
+    );
+    const snap = await getDocs(reviewsQuery);
+    return snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        id: docSnap.id,
+        authorName: String(d.authorName || 'Verified Client'),
+        businessName: String(d.businessName || 'Local Business'),
+        source: d.source === 'google' ? 'google' : 'website',
+        rating: Math.max(1, Math.min(5, Number(d.rating) || 5)),
+        title: String(d.title || 'Client Review'),
+        comment: String(d.comment || ''),
+        verified: Boolean(d.verified),
+        createdAt: formatFirestoreDate(d.createdAt),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function createWebsiteReview(
+  uid: string,
+  review: {
+    authorName: string;
+    businessName: string;
+    rating: number;
+    title: string;
+    comment: string;
+  }
+): Promise<string> {
+  const id = generateSafeId('rev');
+  const path = `reviews/${id}`;
+  try {
+    await setDoc(doc(db, 'reviews', id), {
+      authorUid: clampString(uid, 128),
+      authorName: clampString(review.authorName, 80),
+      businessName: clampString(review.businessName, 120),
+      source: 'website',
+      rating: Math.max(1, Math.min(5, Math.round(Number(review.rating) || 5))),
+      title: clampString(review.title, 120),
+      comment: clampString(review.comment, 800),
+      verified: false,
+      published: true,
+      createdAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+

@@ -26,6 +26,7 @@ import { MarketingSite } from './components/MarketingSite';
 import { Dashboard } from './components/Dashboard';
 import { OwnerPortal } from './components/OwnerPortal';
 import { AuthModal } from './components/AuthModal';
+import { ChatAssistant } from './components/ChatAssistant';
 import {
   SubscriptionGatewayModal,
   type CheckoutCompletionPayload,
@@ -63,6 +64,8 @@ const PAGE_TITLES: Record<MarketingPage, string> = {
   simulator: 'Live Quote Simulator | Aubain Design and Digital (ADD)',
   features: 'Platform Features | Aubain Design and Digital (ADD)',
   'case-study': 'Skip The Shop Case Study | Aubain Design and Digital (ADD)',
+  testimonials: 'Client Testimonials & Reviews | Aubain Design and Digital (ADD)',
+  contact: 'Contact Us | Aubain Design and Digital (ADD)',
 };
 
 export default function App() {
@@ -620,6 +623,7 @@ export default function App() {
               onOpenAuth={() => setAuthModalOpen(true)}
             />
           </main>
+          <ChatAssistant activePage={marketingPage} onNavigatePage={handleNavigatePage} />
         </>
       )}
 

@@ -596,8 +596,8 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
     <div className="max-w-lg space-y-4 sm:space-y-5">
       <div className="flex items-center gap-3.5 sm:gap-4">
         <img
-          src="/src/assets/images/add_3d_logo_1797310468073.jpg"
-          alt="Aubain Design and Digital 3D logo"
+          src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
+          alt="Aubain Design and Digital gaming emblem logo"
           referrerPolicy="no-referrer"
           className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover ring-1 ring-[#38BDF8]/55 bg-[#070B14] shadow-lg shrink-0"
         />
@@ -687,8 +687,8 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
           <div className="absolute inset-0 z-10 bg-dark-grid flex items-center justify-center p-6">
             <div className="text-center space-y-4 max-w-md">
               <img
-                src="/src/assets/images/add_3d_logo_1797310468073.jpg"
-                alt="Aubain Design and Digital 3D logo"
+                src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
+                alt="Aubain Design and Digital gaming emblem logo"
                 referrerPolicy="no-referrer"
                 className="w-24 h-24 rounded-2xl mx-auto ring-1 ring-[#38BDF8]/40"
               />

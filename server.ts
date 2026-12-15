@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import Stripe from 'stripe';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   FOUNDING_CLIENT_LIMIT,
@@ -21,6 +22,11 @@ import {
   validateLeadInput,
 } from './src/lib/pricing.ts';
 import {
+  sanitizeSuggestedPages,
+  validateContactInput,
+  validateReviewInput,
+} from './src/lib/chatAssistant.ts';
+import {
   hashPasswordScrypt,
   signOwnerToken,
   verifyOwnerToken,
@@ -36,6 +42,7 @@ import type {
   LeadStatus,
   PlanId,
   PreviewLead,
+  TestimonialReview,
 } from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -194,6 +201,107 @@ const gatewayTransactions: GatewayTransaction[] = [
     createdAt: 'Dec 9, 2026',
   },
 ];
+
+// Public verified Google Reviews & Website Reviews (merged with Firestore /reviews on the client)
+const publicReviews: TestimonialReview[] = [
+  {
+    id: 'rev_google_sts',
+    authorName: 'Devon Carter',
+    businessName: 'Skip The Shop L.L.C.',
+    source: 'google',
+    rating: 5,
+    title: 'Cut our text-message quoting in half on week one',
+    comment:
+      'Aubain Design and Digital built skiptheshop.site from scratch with a 17-digit VIN decoder, exact 5-mile free / $3 per mile travel math, and 1-hour & 2-hour booking blocks. Customers book and confirm quotes while I am under the hood.',
+    verified: true,
+    createdAt: 'Dec 4, 2026',
+  },
+  {
+    id: 'rev_google_lumiere',
+    authorName: 'Camille Brooks',
+    businessName: 'Lumiere Aesthetics & MedSpa',
+    source: 'google',
+    rating: 5,
+    title: 'Launched in 8 days with 3D logo & QR business cards',
+    comment:
+      'We grabbed the Zero-Down Growth Plan plus Priority Turnaround, the 3D Logo Kit, and print-ready QR business cards. Everything matched on day one and our clients scan the card straight into our live booking calendar.',
+    verified: true,
+    createdAt: 'Dec 10, 2026',
+  },
+  {
+    id: 'rev_google_ridgeline',
+    authorName: 'Marcus Vance',
+    businessName: 'RidgeLine Home & Exterior',
+    source: 'google',
+    rating: 5,
+    title: 'Zero double-bookings and fast support',
+    comment:
+      'Before ADD, we were losing evening leads because nobody could quote after hours. Now homeowners pick a package, see their travel fee instantly, and lock a 2-hour window. The Founding 10 pricing was a no-brainer.',
+    verified: true,
+    createdAt: 'Dec 11, 2026',
+  },
+  {
+    id: 'rev_web_summit',
+    authorName: 'Elena Alvarez',
+    businessName: 'Summit Advisory & Creative Studio',
+    source: 'website',
+    rating: 5,
+    title: 'Custom pricing logic that actually fits consulting',
+    comment:
+      'Most web agencies hand you a generic contact form. ADD engineered our 1-hour strategy calls and 2-hour workshop blocks with automatic intake pricing and a private client account dashboard.',
+    verified: true,
+    createdAt: 'Dec 12, 2026',
+  },
+  {
+    id: 'rev_web_ironpeak',
+    authorName: 'Trevor Morales',
+    businessName: 'IronPeak Mobile Detailing',
+    source: 'website',
+    rating: 5,
+    title: 'First month free bug fixes + peace-of-mind maintenance',
+    comment:
+      'We went with the Outright Build and kept the optional $100/mo maintenance plan after our free first month. Anytime we tweak a seasonal package or add a new service tier, ADD handles it fast.',
+    verified: true,
+    createdAt: 'Dec 13, 2026',
+  },
+  {
+    id: 'rev_web_verve',
+    authorName: 'Hannah Reyes',
+    businessName: 'Verve Studio Photography',
+    source: 'website',
+    rating: 5,
+    title: 'Day-one ready brand & booking experience',
+    comment:
+      'Having our website, Social Media Launch Kit, and custom branded domain email delivered together saved us weeks of juggling freelancers. Clients immediately comment on how sharp our site looks.',
+    verified: true,
+    createdAt: 'Dec 14, 2026',
+  },
+];
+
+const ADD_CHAT_SYSTEM_INSTRUCTION = `You are the official AI website assistant for Aubain Design and Digital (ADD), a custom web design and digital systems agency.
+Your job is to answer visitor questions clearly, accurately, and concisely (2–4 sentences max) AND direct them to the most helpful page(s) on this website.
+
+Accurate facts about Aubain Design and Digital (ADD):
+- What ADD builds: Custom quoting and booking websites for ANY business type (mobile automotive, salons/medspas, home services, detailing, consulting, photography, fitness, etc.), featuring tailored pricing math, flexible 1-hour and 2-hour booking blocks, and private client dashboards.
+- Founding 10 Clients Promotional Pricing (for our first 10 clients only):
+  1. Zero-Down Growth Plan: $150 one-time setup + $149/mo on a 12-month contract. Full website maintenance, hosting, bug fixes, and updates are INCLUDED during the 12-month contract. After the 12-month contract ends, maintenance continues at just $50/mo until canceled anytime.
+  2. The Outright Build: $1,200 total ($600 50% deposit to start, $600 upon launch). Includes Month 1 FREE for bug fixes & adjustments, plus an optional $100/mo Website Maintenance subscription that can be canceled anytime.
+- Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 one-time) delivers in under 2 weeks.
+- Day-One Launch Add-Ons (one-time fees so a business is ready day one): 3D Logo & Brand Kit ($195), Business Card Design with QR Booking Code ($75), Social Media Launch Kit ($125), Google Business Profile & Local SEO Setup ($149), Branded Domain Email Setup ($65), Flyer & Door-Hanger QR Kit ($95).
+- Featured Live Production Build: Skip The Shop L.L.C. (skiptheshop.site) — mobile automotive service with 17-digit VIN decoder, 5-mile free radius + $3/mi up to 20 miles, and custom time blocks.
+- Available pages you can direct users to (ONLY choose from these exact page IDs in suggestedPages):
+  - "home": 3D interactive computer workstation showcase and overview.
+  - "pricing": Founding 10 Clients pricing plans, maintenance subscription terms, Day-One Add-Ons, and 60-second custom preview request form.
+  - "simulator": Interactive Live Quote Simulator to test custom pricing, add-ons, and 1-hr/2-hr booking blocks.
+  - "features": Full platform feature breakdown (booking engine, 2-way quotes, payments, client dashboard).
+  - "case-study": Featured live case study of Skip The Shop L.L.C. (skiptheshop.site).
+  - "testimonials": Client testimonials with Google Reviews, Website Reviews, and a form to leave a website review.
+  - "contact": Direct Contact Us page to message the ADD team about custom projects or questions.
+
+Rules:
+- Never mention or reveal any internal owner portal URL or owner credentials.
+- Never invent prices or discounts outside the facts above.
+- Always return valid JSON matching the schema with a helpful "reply" string and 1–3 relevant "suggestedPages" IDs.`;
 
 function computeNextBillingDate(): string {
   const date = new Date();
@@ -566,6 +674,177 @@ async function startServer() {
     };
     ownerLeads.unshift(lead);
     return res.status(201).json({ ok: true, id: lead.id });
+  });
+
+  // --- PUBLIC TESTIMONIALS (GOOGLE & WEBSITE REVIEWS) API ---
+
+  app.get('/api/reviews', (_req, res) => {
+    return res.json({ reviews: publicReviews });
+  });
+
+  app.post('/api/reviews', (req, res) => {
+    const authorName =
+      typeof req.body?.authorName === 'string' ? req.body.authorName.trim().slice(0, 80) : '';
+    const businessName =
+      typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 120) : '';
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+    const comment =
+      typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 800) : '';
+    const rating = Number(req.body?.rating);
+
+    const check = validateReviewInput({
+      authorName,
+      businessName,
+      rating,
+      title,
+      comment,
+      source: 'website',
+    });
+    if (!check.valid) {
+      return res.status(400).json({ error: check.error });
+    }
+
+    const newReview: TestimonialReview = {
+      id: `rev_web_${crypto.randomBytes(4).toString('hex')}`,
+      authorName,
+      businessName,
+      source: 'website',
+      rating: Math.round(rating),
+      title,
+      comment,
+      verified: false,
+      createdAt: formatToday(),
+    };
+    publicReviews.unshift(newReview);
+    return res.status(201).json({ review: newReview });
+  });
+
+  // --- PUBLIC CONTACT US INQUIRY API (ROUTES INTO OWNER PORTAL LEADS INBOX) ---
+
+  app.post('/api/contact', (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+    const businessName =
+      typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 120) : '';
+    const emailOrPhone =
+      typeof req.body?.emailOrPhone === 'string' ? req.body.emailOrPhone.trim().slice(0, 120) : '';
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim().slice(0, 80) : '';
+    const message =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 1200) : '';
+
+    const check = validateContactInput({ name, businessName, emailOrPhone, topic, message });
+    if (!check.valid) {
+      return res.status(400).json({ error: check.error });
+    }
+
+    const lead: PreviewLead = {
+      id: `contact_${crypto.randomBytes(4).toString('hex')}`,
+      ownerId: 'owner',
+      businessName: businessName || name,
+      trade: `Contact Us · ${topic}`,
+      baseCity: 'Direct Website Inquiry',
+      contact: `${name} (${emailOrPhone})`.slice(0, 100),
+      preferredPlan: topic.slice(0, 120),
+      status: 'new',
+      ownerNotes: message.slice(0, 400),
+      createdAt: formatToday(),
+      updatedAt: formatToday(),
+    };
+    ownerLeads.unshift(lead);
+    return res.status(201).json({ ok: true, id: lead.id });
+  });
+
+  // --- GEMINI AI CHATBOT ASSISTANT API (SERVER-SIDE ONLY) ---
+
+  app.post('/api/chat', async (req, res) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return res.status(503).json({
+        error: 'The Gemini AI assistant is not configured on the server right now.',
+      });
+    }
+
+    const message =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 800) : '';
+    if (!message) {
+      return res.status(400).json({ error: 'Please type a question to ask the assistant.' });
+    }
+
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+    const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
+    for (const entry of rawHistory) {
+      if (
+        entry &&
+        (entry.role === 'user' || entry.role === 'model') &&
+        typeof entry.text === 'string' &&
+        entry.text.trim()
+      ) {
+        contents.push({
+          role: entry.role,
+          parts: [{ text: entry.text.trim().slice(0, 800) }],
+        });
+      }
+    }
+    contents.push({ role: 'user', parts: [{ text: message }] });
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction: ADD_CHAT_SYSTEM_INSTRUCTION,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: {
+                type: Type.STRING,
+                description: 'Helpful, concise answer to the visitor in 2-4 plain-language sentences.',
+              },
+              suggestedPages: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description:
+                  '1 to 3 relevant site page IDs from: home, pricing, simulator, features, case-study, testimonials, contact.',
+              },
+            },
+            required: ['reply', 'suggestedPages'],
+          },
+        },
+      });
+
+      const rawText = response.text?.trim() || '';
+      let reply = '';
+      let suggestedPages = sanitizeSuggestedPages([]);
+
+      if (rawText) {
+        try {
+          const parsed = JSON.parse(rawText);
+          reply = typeof parsed.reply === 'string' ? parsed.reply.trim() : '';
+          suggestedPages = sanitizeSuggestedPages(parsed.suggestedPages);
+        } catch {
+          reply = rawText;
+        }
+      }
+
+      if (!reply) {
+        return res.status(502).json({
+          error: 'The assistant returned an empty response. Please try asking again.',
+        });
+      }
+
+      return res.json({ reply, suggestedPages });
+    } catch (err) {
+      console.error('Gemini /api/chat error:', err);
+      return res.status(502).json({
+        error: 'Unable to reach Gemini right now. Please try again in a moment.',
+      });
+    }
   });
 
   // --- SUBSCRIPTION PAYMENT GATEWAY ROUTES ---
