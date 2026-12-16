@@ -117,6 +117,7 @@ export default function App() {
   const [clientBuildStatus, setClientBuildStatus] = useState<ClientPortalBuildStatus | null>(null);
   const [clientEarlyPayoff, setClientEarlyPayoff] =
     useState<EarlyCancellationPayoffSummary | null>(null);
+  const [stripeReturnNotice, setStripeReturnNotice] = useState<string | null>(null);
 
   // Customer-only Account State (strictly isolated to THIS customer's ADD contract, billing, add-ons, deliverables, messages, and rewards)
   const [engine, setEngine] = useState<BookingEngineConfig>(() =>
@@ -477,62 +478,74 @@ export default function App() {
     refreshClientContracts,
   ]);
 
-  // Verify returning Stripe Checkout session if present in query params
+  // Verify returning Stripe Checkout session if present in query params (works both signed-in and in external Stripe return tabs)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const checkoutStatus = params.get('checkout');
     const sessionId = params.get('session_id');
-    if (checkoutStatus === 'success' && sessionId && authReady && user && !user.isDemo) {
+    if (checkoutStatus === 'canceled') {
+      window.history.replaceState({}, '', '/');
+      return;
+    }
+    if (checkoutStatus === 'success' && sessionId && authReady) {
       fetch(`/api/checkout/verify-session?session_id=${encodeURIComponent(sessionId)}`)
         .then((r) => r.json())
         .then(async (data) => {
           if (data?.verified) {
-            const nowDate = new Date();
-            const contractMonthsTotal = data.planId === 'growth_plan' ? 12 : 0;
-            await handleCheckoutSuccess({
-              planId: data.planId,
-              planName: data.planName,
-              setupFee: data.dueToday,
-              dueToday: data.dueToday,
-              monthlyAmount: data.monthlyAmount,
-              includeMaintenance: data.includeMaintenance !== false,
-              maintenanceStatus:
-                data.maintenanceStatus ||
-                (data.planId === 'outright_build' ? 'active' : 'included'),
-              maintenanceMonthlyAmount:
-                typeof data.maintenanceMonthlyAmount === 'number'
-                  ? data.maintenanceMonthlyAmount
-                  : data.planId === 'outright_build'
-                  ? MAINTENANCE_MONTHLY_RATE
-                  : POST_CONTRACT_MAINTENANCE_RATE,
-              maintenancePostContractRate:
-                typeof data.maintenancePostContractRate === 'number'
-                  ? data.maintenancePostContractRate
-                  : data.planId === 'outright_build'
-                  ? MAINTENANCE_MONTHLY_RATE
-                  : POST_CONTRACT_MAINTENANCE_RATE,
-              maintenanceFirstMonthFree: Boolean(
-                data.maintenanceFirstMonthFree ?? data.planId === 'outright_build'
-              ),
-              priorityTurnaround: Boolean(data.priorityTurnaround),
-              selectedAddons: normalizeAddonIds(
-                data.selectedAddons,
-                Boolean(data.priorityTurnaround)
-              ),
-              billingEmail: data.billingEmail || user.email,
-              businessName: user.businessName || engine.businessName,
-              cardBrand: data.cardBrand || 'Stripe',
-              cardLast4: data.cardLast4 || '4242',
-              gatewayMode: 'stripe',
-              sessionRef: data.sessionRef,
-              nextBillingDate: data.nextBillingDate,
-              contractStartDate: formatShortDate(nowDate),
-              contractEndDate:
-                contractMonthsTotal > 0
-                  ? formatShortDate(addMonthsToDate(nowDate, contractMonthsTotal))
-                  : undefined,
-              contractMonthsTotal,
-            });
+            if (user) {
+              const nowDate = new Date();
+              const contractMonthsTotal = data.planId === 'growth_plan' ? 12 : 0;
+              await handleCheckoutSuccess({
+                planId: data.planId,
+                planName: data.planName,
+                setupFee: data.dueToday,
+                dueToday: data.dueToday,
+                monthlyAmount: data.monthlyAmount,
+                includeMaintenance: data.includeMaintenance !== false,
+                maintenanceStatus:
+                  data.maintenanceStatus ||
+                  (data.planId === 'outright_build' ? 'active' : 'included'),
+                maintenanceMonthlyAmount:
+                  typeof data.maintenanceMonthlyAmount === 'number'
+                    ? data.maintenanceMonthlyAmount
+                    : data.planId === 'outright_build'
+                    ? MAINTENANCE_MONTHLY_RATE
+                    : POST_CONTRACT_MAINTENANCE_RATE,
+                maintenancePostContractRate:
+                  typeof data.maintenancePostContractRate === 'number'
+                    ? data.maintenancePostContractRate
+                    : data.planId === 'outright_build'
+                    ? MAINTENANCE_MONTHLY_RATE
+                    : POST_CONTRACT_MAINTENANCE_RATE,
+                maintenanceFirstMonthFree: Boolean(
+                  data.maintenanceFirstMonthFree ?? data.planId === 'outright_build'
+                ),
+                priorityTurnaround: Boolean(data.priorityTurnaround),
+                selectedAddons: normalizeAddonIds(
+                  data.selectedAddons,
+                  Boolean(data.priorityTurnaround)
+                ),
+                billingEmail: data.billingEmail || user.email,
+                businessName:
+                  data.businessName || user.businessName || engine.businessName,
+                cardBrand: data.cardBrand || 'Stripe',
+                cardLast4: data.cardLast4 || '4242',
+                gatewayMode: 'stripe',
+                sessionRef: data.sessionRef,
+                nextBillingDate: data.nextBillingDate,
+                contractStartDate: formatShortDate(nowDate),
+                contractEndDate:
+                  contractMonthsTotal > 0
+                    ? formatShortDate(addMonthsToDate(nowDate, contractMonthsTotal))
+                    : undefined,
+                contractMonthsTotal,
+              });
+            }
+            setStripeReturnNotice(
+              `Stripe payment confirmed ($${Number(data.dueToday || 0).toFixed(2)}) for ${
+                data.businessName || data.planName || 'your account'
+              }. Your account has been updated!`
+            );
             window.history.replaceState({}, '', '/');
           }
         })
@@ -679,7 +692,13 @@ export default function App() {
       addonSummary ? `${baseDescription} + ${addonSummary}` : baseDescription
     ).slice(0, 160);
 
-    if (user && !user.isDemo) {
+    if (clientToken) {
+      await refreshAuthenticatedClientPortal();
+      setView('dashboard');
+      return;
+    }
+
+    if (user && !user.isDemo && auth.currentUser) {
       if (payload.phoneNumber && payload.phoneNumber.trim()) {
         await updateUserPhoneAndReferralCode(
           user.uid,
@@ -1015,7 +1034,7 @@ export default function App() {
 
   if (view === 'owner') {
     return (
-      <div className="min-h-screen bg-[#070B14] text-white" data-testid="standalone-owner-portal">
+      <div className="min-h-screen bg-[#0D1117] text-[#F4FAFF]" data-testid="standalone-owner-portal">
         <OwnerPortal
           token={ownerToken}
           ownerUsername={ownerUsername}
@@ -1034,7 +1053,32 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] text-[#070B14]">
+    <div className="min-h-screen bg-[#0D1117] text-[#F4FAFF]">
+      {stripeReturnNotice && (
+        <div
+          role="status"
+          data-testid="stripe-return-confirmed-banner"
+          className="bg-emerald-950/90 border-b border-emerald-400/40 text-emerald-100 px-4 py-2.5 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-3"
+        >
+          <span>{stripeReturnNotice}</span>
+          {!user && (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="px-3 py-1 rounded-lg bg-white text-emerald-900 font-extrabold text-xs hover:bg-emerald-50"
+            >
+              Sign In to Client Portal
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setStripeReturnNotice(null)}
+            className="underline text-emerald-100 hover:text-white text-xs"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {view === 'dashboard' && user ? (
         <Dashboard
           user={user}

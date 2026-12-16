@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { ADD_LOGO_SRC } from './Navbar';
 import type { ClientPortalSnapshot } from '../types';
 
 interface AuthModalProps {
@@ -64,27 +65,27 @@ export function AuthModal({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
       data-testid="client-login-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B14]/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D1117]/85 backdrop-blur-md"
     >
-      <div className="relative w-full max-w-md bg-white rounded-2xl border border-[#DCE4F0] shadow-2xl overflow-hidden">
-        {/* Dark midnight header band */}
-        <div className="px-6 py-4 bg-[#070B14] text-white flex items-center justify-between gap-3 border-b border-[#1E293B]">
+      <div className="relative w-full max-w-md card-metallic-featured rounded-xl overflow-hidden">
+        {/* Embossed obsidian header band */}
+        <div className="px-6 py-4 bg-[#0D1117]/90 text-[#F4FAFF] flex items-center justify-between gap-3 border-b border-[#8E9BAE]/30">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
-              alt="Aubain Design and Digital gaming emblem logo"
+              src={ADD_LOGO_SRC}
+              alt="Aubain Design and Digital 3D metallic shield logo"
               referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/40 bg-[#070B14] shrink-0"
+              className="w-10 h-10 rounded-lg object-cover border border-[#8E9BAE]/55 bg-[#0D1117] logo-drop-glow shrink-0"
             />
-            <span className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-tight truncate">
-              Aubain Design <span className="text-[#38BDF8]">and Digital</span>
+            <span className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-tight truncate text-[#F4FAFF]">
+              Aubain Design <span className="text-[#4FC3F7]">and Digital</span>
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close sign in dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F4FAFF] hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -92,14 +93,14 @@ export function AuthModal({
 
         <div className="p-6 sm:p-7 space-y-5">
           <div className="space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#00E5FF] flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5" />
               <span>Approved Clients Only</span>
             </p>
-            <h2 id="auth-modal-title" className="font-display font-bold text-2xl text-[#070B14]">
+            <h2 id="auth-modal-title" className="font-display font-bold text-2xl text-[#F4FAFF]">
               Client Portal Sign In
             </h2>
-            <p className="text-sm text-[#475569] leading-relaxed">
+            <p className="text-sm text-[#94A3B8] leading-relaxed">
               Sign in with the email and password you created when signing your ADD contract and
               enabling Autopay.
             </p>
@@ -109,7 +110,7 @@ export function AuthModal({
             <div
               role="alert"
               data-testid="client-login-error"
-              className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs leading-relaxed"
+              className="p-3.5 rounded-lg bg-red-950/60 border border-red-400/45 text-red-200 text-xs leading-relaxed"
             >
               {error}
             </div>
@@ -117,7 +118,7 @@ export function AuthModal({
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-[#CBD5E1] mb-1.5">
                 Client Portal Email
               </label>
               <input
@@ -127,12 +128,12 @@ export function AuthModal({
                 placeholder="you@yourbusiness.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                className="w-full px-3.5 py-2.5 input-metallic text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
+              <label className="block text-xs font-bold text-[#CBD5E1] mb-1.5">Password</label>
               <input
                 type="password"
                 autoComplete="current-password"
@@ -140,7 +141,7 @@ export function AuthModal({
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                className="w-full px-3.5 py-2.5 input-metallic text-sm"
               />
             </div>
 
@@ -148,9 +149,9 @@ export function AuthModal({
               type="submit"
               disabled={loading}
               data-testid="client-login-submit"
-              className="w-full py-3 px-4 rounded-xl bg-[#070B14] hover:bg-[#0F172A] disabled:opacity-60 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+              className="w-full py-3 px-4 btn-anodized text-sm flex items-center justify-center gap-2"
             >
-              <KeyRound className="w-4 h-4 text-[#38BDF8]" />
+              <KeyRound className="w-4 h-4 text-[#F4FAFF]" />
               <span>{loading ? 'Signing In...' : 'Sign In to Client Portal'}</span>
             </button>
           </form>
@@ -158,12 +159,12 @@ export function AuthModal({
           {/* Invite-Only Gate Explanation */}
           <div
             data-testid="client-portal-invite-only-notice"
-            className="p-4 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] space-y-2.5"
+            className="p-4 rounded-xl surface-recessed space-y-2.5"
           >
-            <div className="flex items-start gap-2.5 text-xs text-[#475569]">
-              <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 text-xs text-[#94A3B8]">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                <strong className="text-[#070B14]">Don&apos;t have a Client Portal login yet?</strong>{' '}
+                <strong className="text-[#F4FAFF]">Don&apos;t have a Client Portal login yet?</strong>{' '}
                 New clients submit a project inquiry first. Once your questions are answered, ADD
                 emails your private contract &amp; Autopay link to create your login and unlock live
                 build status tracking.
@@ -173,7 +174,7 @@ export function AuthModal({
               type="button"
               data-testid="auth-go-to-inquiry-btn"
               onClick={onGoToInquiry}
-              className="w-full py-2.5 px-3.5 rounded-lg bg-white hover:bg-blue-50 border border-[#CBD5E1] hover:border-[#2563EB] text-[#2563EB] font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-3.5 btn-steel text-[#4FC3F7] text-xs inline-flex items-center justify-center gap-1.5"
             >
               <span>Submit a Project Inquiry First</span>
               <ArrowRight className="w-3.5 h-3.5" />

@@ -133,22 +133,25 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
   return (
     <section
       id="simulator"
-      className="py-20 bg-white border-y border-[#DCE4F0]"
+      className="py-16 sm:py-20 bg-[#0D1117] border-b border-[#8E9BAE]/25"
       aria-labelledby="simulator-heading"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-6 mb-10">
           <div className="max-w-xl">
-            <p className="text-xs font-bold tracking-wider uppercase text-[#2563EB] mb-2">
-              Interactive Quote Engine {useCustom && customEngine ? `· Synced with ${customEngine.businessName}` : '· Built for Any Business Type'}
+            <p className="text-xs font-bold tracking-wider uppercase text-[#00E5FF] mb-2">
+              Interactive Quote Engine{' '}
+              {useCustom && customEngine
+                ? `· Synced with ${customEngine.businessName}`
+                : '· Built for Any Business Type'}
             </p>
-            <h2
+            <h1
               id="simulator-heading"
-              className="font-display font-bold text-3xl sm:text-4xl text-[#070B14]"
+              className="font-display font-extrabold text-3xl sm:text-4xl text-[#F4FAFF]"
             >
               Test Drive How Your Customers Quote and Book
-            </h2>
-            <p className="mt-2.5 text-slate-600 text-base leading-relaxed">
+            </h1>
+            <p className="mt-2.5 text-[#94A3B8] text-base leading-relaxed">
               Switch business types, test smart scope add-ons, toggle optional travel-radius math,
               and structure custom 1-hour or 2-hour booking blocks live.
             </p>
@@ -158,7 +161,7 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
           <div
             role="tablist"
             aria-label="Business Type Presets"
-            className="inline-flex flex-wrap gap-1.5 p-1.5 bg-[#F4F7FB] rounded-xl border border-[#DCE4F0] self-start"
+            className="inline-flex flex-wrap gap-1.5 p-1.5 surface-recessed rounded-xl self-start"
           >
             {industryTabs.map(({ key, label, icon: Icon }) => {
               const isActive = industry === key;
@@ -169,10 +172,10 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => handleIndustrySwitch(key)}
-                  className={`px-3 py-2 rounded-lg font-semibold text-xs sm:text-sm transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                  className={`px-3 py-2 rounded-lg font-semibold text-xs sm:text-sm transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
-                      ? 'bg-[#2563EB] text-white shadow-xs'
-                      : 'text-slate-700 hover:text-[#070B14] hover:bg-white/80'
+                      ? 'btn-anodized text-xs sm:text-sm'
+                      : 'text-[#CBD5E1] hover:text-[#F4FAFF] hover:bg-[#232931]'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -186,14 +189,14 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
         {/* Simulator 2-Column Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
           {/* Left Controls */}
-          <div className="lg:col-span-7 card-light rounded-2xl p-6 sm:p-8 space-y-7">
+          <div className="lg:col-span-7 card-metallic p-6 sm:p-8 space-y-7">
             {/* Step 1: Service Tier */}
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
                   1. Select Service Tier
                 </span>
-                <span className="text-xs text-slate-500 font-mono">{preset.presetLabel}</span>
+                <span className="text-xs text-[#8E9BAE] font-mono">{preset.presetLabel}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {packages.map((pkg, idx) => {
@@ -206,23 +209,23 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                         setSelectedPkgIndex(idx as 0 | 1);
                         setToastMessage(null);
                       }}
-                      className={`text-left p-4 rounded-xl border-2 transition-colors ${
+                      className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                         active
-                          ? 'bg-blue-50/60 border-[#2563EB]'
-                          : 'bg-[#F4F7FB] border-[#DCE4F0] hover:border-slate-300'
+                          ? 'bg-[#1565C0]/20 border-[#00E5FF] shadow-[0_0_16px_rgba(0,229,255,0.2)]'
+                          : 'surface-recessed hover:border-[#8E9BAE]/65'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-sm text-[#070B14]">{pkg.name}</span>
+                        <span className="font-bold text-sm text-[#F4FAFF]">{pkg.name}</span>
                         <span
                           className={`font-mono tabular-nums font-bold text-sm shrink-0 ${
-                            active ? 'text-[#2563EB]' : 'text-slate-700'
+                            active ? 'text-[#00E5FF]' : 'text-[#CBD5E1]'
                           }`}
                         >
                           ${pkg.price}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{pkg.desc}</p>
+                      <p className="text-xs text-[#94A3B8] mt-1.5 leading-relaxed">{pkg.desc}</p>
                     </button>
                   );
                 })}
@@ -230,13 +233,13 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
             </div>
 
             {/* Step 2: 1-Click Spec / Scope Estimator */}
-            <div className="pt-6 border-t border-[#DCE4F0] space-y-3.5">
+            <div className="pt-6 border-t border-[#8E9BAE]/25 space-y-3.5">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-[#070B14] inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span className="text-xs font-bold uppercase tracking-wider text-[#F4FAFF] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#00E5FF]" />
                   <span>{preset.decoderTitle}</span>
                 </span>
-                <p className="text-xs text-slate-600 mt-1">{preset.decoderSubtitle}</p>
+                <p className="text-xs text-[#94A3B8] mt-1">{preset.decoderSubtitle}</p>
               </div>
 
               <div className="flex flex-wrap gap-2.5">
@@ -250,10 +253,10 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                         setSelectedSpecIndex(idx as 0 | 1);
                         setToastMessage(null);
                       }}
-                      className={`px-3.5 py-2.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      className={`px-3.5 py-2.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
                         active
-                          ? 'bg-[#070B14] text-white border-[#070B14]'
-                          : 'bg-white text-slate-700 border-slate-300 hover:border-[#070B14]'
+                          ? 'bg-[#1565C0]/30 text-[#F4FAFF] border-[#00E5FF] shadow-[0_0_12px_rgba(0,229,255,0.2)]'
+                          : 'bg-[#141920] text-[#CBD5E1] border-[#8E9BAE]/35 hover:border-[#4FC3F7]/70 hover:text-[#F4FAFF]'
                       }`}
                     >
                       {spec.label}
@@ -262,30 +265,30 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                 })}
               </div>
 
-              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
+              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-950/50 border border-emerald-400/35 text-xs text-emerald-100 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span className="font-medium">{activeSpec.note}</span>
                 </div>
-                <span className="font-mono tabular-nums font-bold text-emerald-700 shrink-0">
+                <span className="font-mono tabular-nums font-bold text-emerald-300 shrink-0">
                   +{formatCurrency(activeSpec.addPrice)}
                 </span>
               </div>
             </div>
 
             {/* Step 3: Optional On-Site / Travel Radius Slider */}
-            <div className="pt-6 border-t border-[#DCE4F0]">
+            <div className="pt-6 border-t border-[#8E9BAE]/25">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label
                   htmlFor="sim-distance-slider"
-                  className="text-xs font-bold uppercase tracking-wider text-[#2563EB]"
+                  className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]"
                 >
                   {preset.distanceLabel}
                 </label>
                 <span
                   data-testid="sim-distance-summary"
                   className={`font-mono tabular-nums text-xs font-bold ${
-                    quote.travelFee === 0 ? 'text-emerald-700' : 'text-[#2563EB]'
+                    quote.travelFee === 0 ? 'text-emerald-400' : 'text-[#4FC3F7]'
                   }`}
                 >
                   {miles === 0
@@ -297,11 +300,11 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                       )})`}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 mb-4">
-                Set to <strong className="text-[#070B14]">0 miles</strong> for in-shop, studio, or
+              <p className="text-xs text-[#94A3B8] mb-4">
+                Set to <strong className="text-[#F4FAFF]">0 miles</strong> for in-shop, studio, or
                 remote bookings—or enable automatic{' '}
-                <strong className="text-[#2563EB]">${ratePerMile.toFixed(2)}/mile</strong> travel
-                pricing beyond <strong className="text-[#070B14]">{freeMiles} free miles</strong>.
+                <strong className="text-[#4FC3F7]">${ratePerMile.toFixed(2)}/mile</strong> travel
+                pricing beyond <strong className="text-[#F4FAFF]">{freeMiles} free miles</strong>.
               </p>
               <input
                 id="sim-distance-slider"
@@ -315,22 +318,22 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                 }}
                 className="radius-slider"
               />
-              <div className="flex justify-between text-[11px] text-slate-500 font-mono tabular-nums mt-2">
+              <div className="flex justify-between text-[11px] text-[#8E9BAE] font-mono tabular-nums mt-2">
                 <span>0 mi (On-Site Off)</span>
-                <span className="text-emerald-700 font-semibold">{freeMiles} mi free cutoff</span>
+                <span className="text-emerald-400 font-semibold">{freeMiles} mi free cutoff</span>
                 <span>{Math.round(maxMiles * 0.6)} mi</span>
                 <span>{maxMiles} mi max</span>
               </div>
             </div>
 
             {/* Step 4: Custom Time Slots & 1-Hour / 2-Hour Blocks */}
-            <div className="pt-6 border-t border-[#DCE4F0]">
+            <div className="pt-6 border-t border-[#8E9BAE]/25">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                 <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB] block">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#00E5FF] block">
                     4. Custom Time Slots &amp; 1-Hr / 2-Hr Blocks
                   </span>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-[#94A3B8] mt-0.5">
                     Structure any business hours and 1-hour or 2-hour windows you want—zero fixed
                     hours.
                   </p>
@@ -339,16 +342,16 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                 <div
                   role="group"
                   aria-label="Booking block duration"
-                  className="inline-flex p-1 rounded-lg bg-[#F4F7FB] border border-[#DCE4F0]"
+                  className="inline-flex p-1 rounded-lg surface-recessed"
                 >
                   <button
                     type="button"
                     aria-pressed={blockDuration === 60}
                     onClick={() => handleBlockDurationSwitch(60)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1 rounded-md text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                       blockDuration === 60
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-slate-600 hover:text-[#070B14]'
+                        ? 'btn-anodized'
+                        : 'text-[#94A3B8] hover:text-[#F4FAFF]'
                     }`}
                   >
                     1-Hour Blocks
@@ -357,10 +360,10 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                     type="button"
                     aria-pressed={blockDuration === 120}
                     onClick={() => handleBlockDurationSwitch(120)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1 rounded-md text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                       blockDuration === 120
-                        ? 'bg-[#2563EB] text-white'
-                        : 'text-slate-600 hover:text-[#070B14]'
+                        ? 'btn-anodized'
+                        : 'text-[#94A3B8] hover:text-[#F4FAFF]'
                     }`}
                   >
                     2-Hour Blocks
@@ -377,7 +380,7 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                         key={slot.time}
                         type="button"
                         disabled
-                        className="py-2.5 px-3 rounded-lg bg-[#F4F7FB] border border-[#DCE4F0] text-slate-400 text-xs font-mono tabular-nums line-through cursor-not-allowed"
+                        className="py-2.5 px-3 rounded-lg bg-[#11151C] border border-[#8E9BAE]/15 text-[#64748B] text-xs font-mono tabular-nums line-through cursor-not-allowed"
                       >
                         {slot.time} · Taken
                       </button>
@@ -391,13 +394,13 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                         setLockedSlot(slot.time);
                         setToastMessage(null);
                       }}
-                      className={`py-2.5 px-3 rounded-lg text-xs font-mono tabular-nums transition-colors flex items-center justify-center gap-1.5 ${
+                      className={`py-2.5 px-3 rounded-lg text-xs font-mono tabular-nums transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                         isSelected
-                          ? 'bg-[#070B14] text-white font-bold'
-                          : 'bg-white border border-slate-300 hover:border-[#070B14] text-slate-700'
+                          ? 'bg-[#1565C0]/30 border border-[#00E5FF] text-[#F4FAFF] font-bold shadow-[0_0_12px_rgba(0,229,255,0.22)]'
+                          : 'bg-[#141920] border border-[#8E9BAE]/35 hover:border-[#4FC3F7]/70 text-[#CBD5E1]'
                       }`}
                     >
-                      {isSelected && <Lock className="w-3 h-3 text-[#38BDF8] shrink-0" />}
+                      {isSelected && <Lock className="w-3 h-3 text-[#00E5FF] shrink-0" />}
                       <span>{slot.time}</span>
                     </button>
                   );
@@ -407,39 +410,39 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
           </div>
 
           {/* Right Live Itemized Quote Receipt */}
-          <div className="lg:col-span-5 card-featured-light rounded-2xl overflow-hidden lg:sticky lg:top-24">
-            <div className="px-6 py-4 bg-[#070B14] flex items-center justify-between">
+          <div className="lg:col-span-5 card-metallic-featured overflow-hidden lg:sticky lg:top-24">
+            <div className="px-6 py-4 bg-[#141920]/90 border-b border-[#8E9BAE]/30 flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#38BDF8]">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#00E5FF]">
                   Live Customer Quote
                 </p>
-                <h3 className="font-display font-bold text-xl text-white mt-0.5">
+                <h3 className="font-display font-bold text-xl text-[#F4FAFF] mt-0.5">
                   Instant Booking Receipt
                 </h3>
               </div>
-              <Receipt className="w-5 h-5 text-[#38BDF8]" />
+              <Receipt className="w-5 h-5 text-[#00E5FF]" />
             </div>
 
             <div className="p-6">
-              <div className="pb-5 space-y-4 text-sm border-b border-[#DCE4F0]">
+              <div className="pb-5 space-y-4 text-sm border-b border-[#8E9BAE]/25">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-[#070B14] font-semibold">{activePkg.name}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">{activePkg.desc}</p>
+                    <p className="text-[#F4FAFF] font-semibold">{activePkg.name}</p>
+                    <p className="text-xs text-[#94A3B8] mt-0.5">{activePkg.desc}</p>
                   </div>
-                  <span className="font-mono tabular-nums font-bold text-[#070B14] shrink-0">
+                  <span className="font-mono tabular-nums font-bold text-[#F4FAFF] shrink-0">
                     {formatCurrency(activePkg.price)}
                   </span>
                 </div>
 
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-[#070B14] font-semibold">Smart Scope Adjustment</p>
-                    <p className="text-xs text-slate-500 mt-0.5">{activeSpec.note}</p>
+                    <p className="text-[#F4FAFF] font-semibold">Smart Scope Adjustment</p>
+                    <p className="text-xs text-[#94A3B8] mt-0.5">{activeSpec.note}</p>
                   </div>
                   <span
                     data-testid="receipt-spec-price"
-                    className="font-mono tabular-nums font-bold text-emerald-700 shrink-0"
+                    className="font-mono tabular-nums font-bold text-emerald-400 shrink-0"
                   >
                     +{formatCurrency(activeSpec.addPrice)}
                   </span>
@@ -447,8 +450,8 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
 
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-[#070B14] font-semibold">Optional Travel / On-Site Fee</p>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-[#F4FAFF] font-semibold">Optional Travel / On-Site Fee</p>
+                    <p className="text-xs text-[#94A3B8] mt-0.5">
                       {miles === 0
                         ? 'In-Shop / Studio / Remote Booking ($0)'
                         : quote.travelFee === 0
@@ -460,21 +463,21 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
                   </div>
                   <span
                     data-testid="receipt-travel-price"
-                    className="font-mono tabular-nums font-bold text-[#2563EB] shrink-0"
+                    className="font-mono tabular-nums font-bold text-[#4FC3F7] shrink-0"
                   >
                     +{formatCurrency(quote.travelFee)}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-[#DCE4F0] text-xs gap-2">
-                  <span className="text-slate-600 font-medium">
+                <div className="flex items-center justify-between pt-3 border-t border-[#8E9BAE]/25 text-xs gap-2">
+                  <span className="text-[#94A3B8] font-medium">
                     Locked {blockDuration === 60 ? '1-Hr' : '2-Hr'} Block
                   </span>
                   <span
                     data-testid="receipt-locked-slot"
-                    className="font-mono tabular-nums font-bold text-[#070B14] inline-flex items-center gap-1.5 text-right"
+                    className="font-mono tabular-nums font-bold text-[#F4FAFF] inline-flex items-center gap-1.5 text-right"
                   >
-                    <Lock className="w-3 h-3 text-[#2563EB] shrink-0" />
+                    <Lock className="w-3 h-3 text-[#00E5FF] shrink-0" />
                     <span>{lockedSlot}</span>
                   </span>
                 </div>
@@ -482,16 +485,16 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
 
               <div className="py-5 flex items-baseline justify-between">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#8E9BAE]">
                     Estimated Total
                   </p>
-                  <p className="text-xs text-emerald-700 font-medium mt-0.5">
+                  <p className="text-xs text-emerald-400 font-medium mt-0.5">
                     Zero back-and-forth texts required
                   </p>
                 </div>
                 <span
                   data-testid="receipt-total"
-                  className="font-display font-bold text-3xl sm:text-4xl font-mono tabular-nums text-[#070B14]"
+                  className="font-display font-bold text-3xl sm:text-4xl font-mono tabular-nums text-[#F4FAFF]"
                 >
                   {formatCurrency(quote.total)}
                 </span>
@@ -500,7 +503,7 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
               <button
                 type="button"
                 onClick={handleSimulateBooking}
-                className="w-full py-3.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm transition-colors flex items-center justify-center gap-2"
+                className="btn-anodized w-full py-3.5 px-5 text-sm flex items-center justify-center gap-2"
               >
                 <Zap className="w-4 h-4" />
                 <span>Simulate 1-Tap Customer Booking</span>
@@ -509,13 +512,13 @@ export function LiveSimulator({ customEngine, onSimulateBooking }: LiveSimulator
               {toastMessage && (
                 <div
                   role="status"
-                  className="mt-4 p-4 rounded-xl bg-[#070B14] text-xs text-slate-200 space-y-1.5"
+                  className="mt-4 p-4 rounded-xl surface-recessed border border-emerald-400/35 text-xs text-[#CBD5E1] space-y-1.5"
                 >
                   <div className="flex items-center gap-2 text-emerald-400 font-bold">
                     <BellRing className="w-4 h-4 shrink-0" />
                     <span>Owner Portal Alert Triggered</span>
                   </div>
-                  <p className="text-slate-300 leading-relaxed">{toastMessage}</p>
+                  <p className="text-[#CBD5E1] leading-relaxed">{toastMessage}</p>
                 </div>
               )}
             </div>

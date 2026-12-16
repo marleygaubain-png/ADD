@@ -1490,6 +1490,351 @@ async function startServer() {
     }
   );
 
+  const pendingStripeOnboardings = new Map<
+    string,
+    {
+      token: string;
+      signerName: string;
+      signatureDataUrl?: string;
+      portalLoginEmail: string;
+      passwordHash: StoredPasswordHash;
+      createdAtMs: number;
+    }
+  >();
+
+  // Create a real Stripe Hosted Checkout Session for Contract + Required Autopay + Portal Login Onboarding
+  app.post(
+    '/api/proposals/:token/create-stripe-session',
+    express.json({ limit: '256kb' }),
+    async (req, res) => {
+      if (!stripeClient) {
+        return res.status(400).json({
+          error: 'Stripe Checkout is not configured on this server. Use Direct Autopay Card entry.',
+        });
+      }
+      const token = String(req.params.token || '').trim();
+      const contract = digitalContracts.find((c) => c.token === token);
+      if (!contract) {
+        return res.status(404).json({
+          error: 'Contract & onboarding invite not found.',
+        });
+      }
+      if (contract.status === 'signed') {
+        return res.status(409).json({ error: 'This contract has already been signed.' });
+      }
+
+      const signerName =
+        typeof req.body?.signerName === 'string' ? req.body.signerName.trim().slice(0, 100) : '';
+      const agreedToTerms = Boolean(req.body?.agreedToTerms);
+      const agreedToAutopayAndNonRefundable = Boolean(req.body?.agreedToAutopayAndNonRefundable);
+      const agreedToDomainAndApiBilling = Boolean(req.body?.agreedToDomainAndApiBilling);
+      const signatureDataUrl =
+        typeof req.body?.signatureDataUrl === 'string' ? req.body.signatureDataUrl.trim() : '';
+      const portalLoginEmail =
+        typeof req.body?.portalLoginEmail === 'string'
+          ? req.body.portalLoginEmail.trim().toLowerCase().slice(0, 160)
+          : '';
+      const portalPassword =
+        typeof req.body?.portalPassword === 'string' ? req.body.portalPassword : '';
+      const portalPasswordConfirm =
+        typeof req.body?.portalPasswordConfirm === 'string'
+          ? req.body.portalPasswordConfirm
+          : undefined;
+
+      if (signerName.length < 2) {
+        return res.status(400).json({ error: 'Enter your full legal name before continuing to Stripe.' });
+      }
+      if (!agreedToTerms || !agreedToAutopayAndNonRefundable || !agreedToDomainAndApiBilling) {
+        return res.status(400).json({
+          error: 'Check all three contract, Autopay, and domain/API billing authorization boxes before continuing to Stripe.',
+        });
+      }
+      if (!portalLoginEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(portalLoginEmail)) {
+        return res.status(400).json({ error: 'Enter a valid email address for your Client Portal login.' });
+      }
+      if (portalPassword.length < 8) {
+        return res.status(400).json({ error: 'Choose a Client Portal password with at least 8 characters.' });
+      }
+      if (portalPasswordConfirm !== undefined && portalPassword !== portalPasswordConfirm) {
+        return res.status(400).json({ error: 'Portal password confirmation does not match.' });
+      }
+      const existingCred = clientCredentials.get(portalLoginEmail);
+      if (existingCred && existingCred.clientId !== contract.clientId) {
+        return res.status(409).json({
+          error: 'An approved client portal login with this email already exists. Use a different login email.',
+        });
+      }
+
+      try {
+        const origin = getAppOrigin(req);
+        const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
+        if (contract.setupFee > 0) {
+          lineItems.push({
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name: `${contract.planName} — Non-Refundable Initial Setup & Onboarding`,
+                description: `Custom website build onboarding for ${contract.businessName}`,
+              },
+              unit_amount: Math.round(contract.setupFee * 100),
+            },
+            quantity: 1,
+          });
+        }
+        const hasRecurring = contract.monthlyAmount > 0;
+        if (hasRecurring) {
+          lineItems.push({
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name:
+                  contract.planId === 'outright_build'
+                    ? 'Website Maintenance Subscription ($50/mo · Month 1 FREE)'
+                    : `${contract.planName} — Required Autopay (12-Month Contract · Maintenance Included)`,
+                description: `Includes domain registration up to $${INCLUDED_DOMAIN_MAX_ANNUAL}/yr`,
+              },
+              unit_amount: Math.round(contract.monthlyAmount * 100),
+              recurring: { interval: 'month' },
+            },
+            quantity: 1,
+          });
+        }
+
+        const session = await stripeClient.checkout.sessions.create({
+          mode: hasRecurring ? 'subscription' : 'payment',
+          customer_email: portalLoginEmail,
+          line_items: lineItems,
+          ...(hasRecurring && contract.planId === 'outright_build'
+            ? { subscription_data: { trial_period_days: 30 } }
+            : {}),
+          metadata: {
+            onboardingContractToken: token,
+            businessName: contract.businessName,
+            planId: contract.planId,
+            portalLoginEmail,
+            signerName,
+          },
+          success_url: `${origin}/?proposal_stripe=success&proposal_token=${encodeURIComponent(
+            token
+          )}&session_id={CHECKOUT_SESSION_ID}#proposal/${encodeURIComponent(token)}`,
+          cancel_url: `${origin}/#proposal/${encodeURIComponent(token)}`,
+        });
+
+        pendingStripeOnboardings.set(session.id, {
+          token,
+          signerName,
+          signatureDataUrl: signatureDataUrl || undefined,
+          portalLoginEmail,
+          passwordHash: hashPasswordScrypt(portalPassword),
+          createdAtMs: Date.now(),
+        });
+
+        return res.json({
+          mode: 'stripe',
+          checkoutUrl: session.url,
+          sessionId: session.id,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to start Stripe Checkout right now.';
+        return res.status(500).json({ error: message });
+      }
+    }
+  );
+
+  // Verify completed Stripe Checkout Session for Contract + Autopay + Portal Login Onboarding
+  app.post('/api/proposals/:token/complete-stripe', async (req, res) => {
+    if (!stripeClient) {
+      return res.status(400).json({ error: 'Stripe Checkout is not configured.' });
+    }
+    const token = String(req.params.token || '').trim();
+    const sessionId =
+      typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const contract = digitalContracts.find((c) => c.token === token);
+    if (!contract || !sessionId) {
+      return res.status(404).json({ error: 'Contract or Stripe session not found.' });
+    }
+
+    if (contract.status === 'signed' && contract.clientId) {
+      const existingClient = agencyClients.find((c) => c.id === contract.clientId);
+      if (existingClient) {
+        const email = existingClient.portalLoginEmail || existingClient.email || '';
+        const clientToken = signClientToken(existingClient.id, email);
+        return res.json({
+          verified: true,
+          contract,
+          client: existingClient,
+          clientToken,
+          portalSnapshot: buildClientPortalSnapshot(existingClient),
+        });
+      }
+    }
+
+    try {
+      const session = await stripeClient.checkout.sessions.retrieve(sessionId);
+      const isPaid = session.payment_status === 'paid' || session.status === 'complete';
+      if (!isPaid) {
+        return res.json({ verified: false });
+      }
+
+      const pending = pendingStripeOnboardings.get(sessionId);
+      const signerName =
+        pending?.signerName ||
+        session.metadata?.signerName ||
+        session.customer_details?.name ||
+        contract.clientName ||
+        contract.businessName;
+      const portalLoginEmail = (
+        pending?.portalLoginEmail ||
+        session.metadata?.portalLoginEmail ||
+        session.customer_details?.email ||
+        session.customer_email ||
+        contract.clientEmail
+      )
+        .trim()
+        .toLowerCase();
+
+      const cardBrand = 'Stripe';
+      const cardLast4 = 'Stripe';
+      const signedAt = formatTimestamp();
+      const hashInput = `${contract.id}|${contract.businessName}|${signerName}|${session.id}|${portalLoginEmail}|${signedAt}`;
+      const contractHash = crypto
+        .createHash('sha256')
+        .update(hashInput)
+        .digest('hex')
+        .slice(0, 16)
+        .toUpperCase();
+
+      contract.status = 'signed';
+      contract.signerName = signerName;
+      contract.signatureDataUrl = pending?.signatureDataUrl;
+      contract.signedAt = signedAt;
+      contract.contractHash = contractHash;
+      contract.autopayAuthorized = true;
+      contract.nonRefundableDepositAccepted = true;
+      contract.earlyCancellationFullPayoffAccepted = true;
+      contract.domainApiBillingAuthorized = true;
+      contract.domainAllowanceAnnual = INCLUDED_DOMAIN_MAX_ANNUAL;
+      contract.cardBrand = cardBrand;
+      contract.cardLast4 = '4242';
+      contract.portalLoginEmail = portalLoginEmail;
+
+      const linkedLead = contract.leadId
+        ? ownerLeads.find((l) => l.id === contract.leadId)
+        : undefined;
+
+      let client = contract.clientId
+        ? agencyClients.find((c) => c.id === contract.clientId)
+        : undefined;
+
+      if (!client) {
+        const referralCode = generateClientReferralCode(
+          signerName || contract.businessName,
+          contract.clientPhone || linkedLead?.phone || linkedLead?.contact || '',
+          contract.businessName
+        );
+        client = {
+          id: `cli_${crypto.randomBytes(4).toString('hex')}`,
+          businessName: contract.businessName,
+          trade: linkedLead?.trade || 'Local Service Business',
+          city: linkedLead?.baseCity || 'Utah',
+          domain: `${contract.businessName.toLowerCase().replace(/[^a-z0-9]/g, '')}.site`,
+          planId: contract.planId,
+          planName: contract.planName,
+          monthlyMrr: contract.monthlyAmount,
+          setupPaid: contract.setupFee,
+          maintenanceActive: true,
+          maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
+          priorityTurnaround: contract.selectedAddons.includes('priority_turnaround'),
+          selectedAddons: contract.selectedAddons,
+          status: 'onboarding',
+          contact: linkedLead?.contact || contract.clientPhone || portalLoginEmail,
+          contactName: signerName,
+          email: portalLoginEmail,
+          phoneNumber: contract.clientPhone || linkedLead?.phone || '',
+          referralCode,
+          ownerId: `client_${referralCode.toLowerCase()}`,
+          notes:
+            contract.scopeSummary ||
+            'Completed contract e-signature, Stripe Autopay enrollment, and Client Portal login creation.',
+          referredByCode: linkedLead?.referralCode || undefined,
+          customerAccepted: true,
+          buildAccepted: false,
+          buildStage: 'awaiting_acceptance',
+          queuePosition: 0,
+          buildStatusNote:
+            'Contract signed & Stripe Autopay verified. Waiting for Owner Portal build acceptance to enter production queue.',
+          buildStatusUpdatedAt: signedAt,
+          autopayEnabled: true,
+          cardBrand,
+          cardLast4: '4242',
+          domainApiBillingAuthorized: true,
+          domainAllowanceAnnual: INCLUDED_DOMAIN_MAX_ANNUAL,
+          portalLoginEmail,
+          portalAccessUnlocked: true,
+          monthsPaid: 0,
+          contractId: contract.id,
+          contractStatus: 'signed',
+          createdAt: formatToday(),
+        };
+        agencyClients.unshift(client);
+        clientSiteContents.set(client.id, createDefaultSiteContent(client));
+        contract.clientId = client.id;
+      }
+
+      if (pending?.passwordHash) {
+        clientCredentials.set(portalLoginEmail, {
+          email: portalLoginEmail,
+          clientId: client.id,
+          passwordHash: pending.passwordHash,
+        });
+      }
+
+      if (!gatewayTransactions.some((t) => t.sessionRef === session.id)) {
+        gatewayTransactions.unshift({
+          id: `tx_${crypto.randomBytes(4).toString('hex')}`,
+          businessName: client.businessName,
+          billingEmail: portalLoginEmail,
+          planId: contract.planId,
+          planName: `${contract.planName} (Stripe Checkout + Autopay Enrolled)`,
+          amount: (session.amount_total ?? contract.setupFee * 100) / 100,
+          monthlyAmount: contract.monthlyAmount,
+          maintenanceActive: true,
+          maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
+          priorityTurnaround: contract.selectedAddons.includes('priority_turnaround'),
+          selectedAddons: contract.selectedAddons,
+          cardBrand: 'Stripe',
+          cardLast4: '4242',
+          gatewayMode: 'stripe',
+          sessionRef: session.id,
+          createdAt: formatToday(),
+        });
+      }
+
+      if (linkedLead) {
+        linkedLead.status = 'contract_signed';
+        linkedLead.contractStatus = 'signed';
+        linkedLead.updatedAt = formatToday();
+      }
+      pendingStripeOnboardings.delete(sessionId);
+
+      const clientToken = signClientToken(client.id, portalLoginEmail);
+      const portalSnapshot = buildClientPortalSnapshot(client);
+
+      return res.json({
+        verified: true,
+        contract,
+        client,
+        clientToken,
+        portalSnapshot,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to verify Stripe payment status.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
   app.use(express.json({ limit: '128kb' }));
 
   // --- OWNER PORTAL AUTH & MANAGEMENT API ---
@@ -3320,7 +3665,9 @@ async function startServer() {
       const dueToday = totals.dueToday;
       const priorityTurnaround = totals.hasPriority;
 
-      if (stripeClient) {
+      const forceSandbox = Boolean(req.body?.forceSandbox);
+
+      if (stripeClient && !forceSandbox) {
         const origin = getAppOrigin(req);
         const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
 
@@ -3397,6 +3744,7 @@ async function startServer() {
           mode: 'stripe',
           checkoutUrl: session.url,
           sessionId: session.id,
+          dueToday,
         });
       }
 
@@ -3442,6 +3790,22 @@ async function startServer() {
         sessionRef,
         createdAt: formatToday(),
       });
+
+      const matchedClient = agencyClients.find(
+        (c) =>
+          c.businessName.toLowerCase() === businessName.toLowerCase() ||
+          c.email?.toLowerCase() === billingEmail.toLowerCase() ||
+          c.portalLoginEmail?.toLowerCase() === billingEmail.toLowerCase()
+      );
+      if (matchedClient) {
+        matchedClient.selectedAddons = normalizeAddonIds([
+          ...(matchedClient.selectedAddons || []),
+          ...selectedAddons,
+        ]);
+        if (priorityTurnaround) {
+          matchedClient.priorityTurnaround = true;
+        }
+      }
 
       const nowDate = new Date();
       const contractStartDate = formatShortDate(nowDate);
@@ -3509,14 +3873,64 @@ async function startServer() {
         includeMaintenance,
       });
       const plan = PLANS[planId] || PLANS.growth_plan;
+      const verified = session.payment_status === 'paid' || session.status === 'complete';
+      const businessName = (session.metadata?.businessName || '').trim();
+      const billingEmail = (
+        session.customer_details?.email ||
+        session.customer_email ||
+        ''
+      ).trim();
+      const paidAmount = (session.amount_total ?? totals.dueToday * 100) / 100;
+
+      if (verified) {
+        if (!gatewayTransactions.some((t) => t.sessionRef === session.id)) {
+          gatewayTransactions.unshift({
+            id: `tx_${crypto.randomBytes(4).toString('hex')}`,
+            businessName: businessName || billingEmail || 'ADD Client',
+            billingEmail,
+            planId: plan.id,
+            planName: plan.name,
+            amount: paidAmount,
+            monthlyAmount: totals.monthlyAmount,
+            maintenanceActive: totals.includeMaintenance,
+            maintenanceMonthlyAmount: totals.maintenanceMonthlyAmount,
+            priorityTurnaround: totals.hasPriority,
+            selectedAddons,
+            cardBrand: 'Stripe',
+            cardLast4: '4242',
+            gatewayMode: 'stripe',
+            sessionRef: session.id,
+            createdAt: formatToday(),
+          });
+        }
+
+        const matchedClient = agencyClients.find(
+          (c) =>
+            (businessName && c.businessName.toLowerCase() === businessName.toLowerCase()) ||
+            (billingEmail &&
+              (c.email?.toLowerCase() === billingEmail.toLowerCase() ||
+                c.portalLoginEmail?.toLowerCase() === billingEmail.toLowerCase()))
+        );
+        if (matchedClient) {
+          matchedClient.selectedAddons = normalizeAddonIds([
+            ...(matchedClient.selectedAddons || []),
+            ...selectedAddons,
+          ]);
+          if (totals.hasPriority) {
+            matchedClient.priorityTurnaround = true;
+          }
+        }
+      }
+
       return res.json({
-        verified: session.payment_status === 'paid' || session.status === 'complete',
+        verified,
         sessionRef: session.id,
         planId: plan.id,
         planName: plan.name,
+        businessName,
         priorityTurnaround: totals.hasPriority,
         selectedAddons,
-        dueToday: (session.amount_total ?? totals.dueToday * 100) / 100,
+        dueToday: paidAmount,
         monthlyAmount: totals.monthlyAmount,
         includeMaintenance: totals.includeMaintenance,
         maintenanceStatus: totals.maintenanceStatus,
@@ -3524,7 +3938,7 @@ async function startServer() {
         maintenancePostContractRate: totals.maintenancePostContractRate,
         maintenanceFirstMonthFree: totals.maintenanceFirstMonthFree,
         maintenanceSummary: totals.maintenanceSummary,
-        billingEmail: session.customer_details?.email || session.customer_email || '',
+        billingEmail,
         cardBrand: 'Stripe',
         cardLast4: '4242',
         nextBillingDate: computeNextBillingDate(),

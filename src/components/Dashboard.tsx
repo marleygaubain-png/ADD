@@ -415,31 +415,31 @@ export function Dashboard({
         />
       )}
 
-      {/* Dark Obsidian Sidebar */}
+      {/* Dark Obsidian Metallic Sidebar */}
       <aside
         aria-label="Client Account Navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#070B14] text-white border-r border-[#1E293B] flex flex-col justify-between transition-transform lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0D1117] text-[#F4FAFF] border-r border-[#8E9BAE]/30 flex flex-col justify-between transition-transform lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div>
-          <div className="h-20 px-4 border-b border-[#1E293B] flex items-center justify-between gap-2">
+          <div className="h-20 px-4 border-b border-[#8E9BAE]/25 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={onBackToSite}
-              className="flex items-center gap-3 text-left min-w-0"
+              className="flex items-center gap-3 text-left min-w-0 cursor-pointer"
             >
               <img
-                src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
-                alt="Aubain Design and Digital gaming emblem logo"
+                src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+                alt="Aubain Design and Digital 3D metallic shield logo"
                 referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/40 bg-[#070B14] shrink-0"
+                className="w-10 h-10 rounded-lg object-cover border border-[#8E9BAE]/55 bg-[#0D1117] logo-drop-glow shrink-0"
               />
               <span className="min-w-0">
-                <span className="font-display font-extrabold text-[15px] tracking-tight text-white block leading-tight truncate">
+                <span className="font-display font-extrabold text-[15px] tracking-tight text-[#F4FAFF] block leading-tight truncate">
                   Aubain Design &amp; Digital
                 </span>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#38BDF8] block mt-0.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#00E5FF] block mt-0.5">
                   Client Account
                 </span>
               </span>

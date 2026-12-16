@@ -596,29 +596,32 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
     <div className="max-w-lg space-y-4 sm:space-y-5">
       <div className="flex items-center gap-3.5 sm:gap-4">
         <img
-          src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
-          alt="Aubain Design and Digital gaming emblem logo"
+          src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+          alt="Aubain Design and Digital 3D embossed metallic emblem"
           referrerPolicy="no-referrer"
-          className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover ring-1 ring-[#38BDF8]/55 bg-[#070B14] shadow-lg shrink-0"
+          className="w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-2xl object-cover border border-[#8E9BAE]/50 bg-[#0D1117] logo-drop-glow shrink-0"
         />
         <div className="min-w-0">
-          <p className="font-display font-extrabold text-2xl sm:text-3xl lg:text-[34px] tracking-tight text-white leading-tight">
-            Aubain Design <span className="text-[#38BDF8]">and Digital</span>
+          <p className="font-display font-extrabold text-2xl sm:text-3xl lg:text-[34px] tracking-tight text-[#F4FAFF] leading-tight">
+            Aubain Design{' '}
+            <span className="bg-gradient-to-r from-[#4FC3F7] to-[#00E5FF] bg-clip-text text-transparent">
+              and Digital
+            </span>
           </p>
-          <p className="text-[11px] sm:text-xs font-mono font-semibold uppercase tracking-widest text-slate-300 mt-0.5">
+          <p className="text-[11px] sm:text-xs font-mono font-semibold uppercase tracking-widest text-[#8E9BAE] mt-0.5">
             ADD · Interactive Quoting &amp; Booking Systems
           </p>
         </div>
       </div>
 
-      <h1 className="font-display font-extrabold text-3xl sm:text-4xl lg:text-[48px] tracking-tight text-white leading-[1.08]">
+      <h1 className="font-display font-extrabold text-3xl sm:text-4xl lg:text-[48px] tracking-tight text-[#F4FAFF] leading-[1.08]">
         Stop Quoting Clients in Text Messages.{' '}
-        <span className="text-[#38BDF8] block mt-1.5">
+        <span className="bg-gradient-to-r from-[#80D8FF] via-[#4FC3F7] to-[#00E5FF] bg-clip-text text-transparent block mt-1.5">
           Fill Your Calendar on Autopilot.
         </span>
       </h1>
 
-      <p className="text-sm sm:text-base text-slate-200 max-w-md leading-relaxed">
+      <p className="text-sm sm:text-base text-[#CBD5E1] max-w-md leading-relaxed">
         Custom booking &amp; quoting web apps for any business type—with tailored pricing math,
         flexible 1-hour or 2-hour booking blocks, Day-One branding kits, and a private owner portal
         like{' '}
@@ -626,7 +629,7 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
           href="https://skiptheshop.site"
           target="_blank"
           rel="noopener noreferrer"
-          className="pointer-events-auto text-white underline decoration-[#38BDF8] underline-offset-4 hover:text-[#38BDF8]"
+          className="pointer-events-auto text-[#F4FAFF] underline decoration-[#00E5FF] underline-offset-4 hover:text-[#00E5FF] transition-colors"
         >
           skiptheshop.site
         </a>
@@ -637,7 +640,7 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
         <button
           type="button"
           onClick={() => onNavigatePage('pricing')}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm transition-colors whitespace-nowrap"
+          className="btn-anodized inline-flex items-center justify-center gap-2 px-5 py-3 text-sm whitespace-nowrap"
         >
           <span>View Plans &amp; Founding Rates</span>
           <ArrowRight className="w-4 h-4" />
@@ -645,9 +648,9 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
         <button
           type="button"
           onClick={() => onNavigatePage('simulator')}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-white font-semibold text-sm transition-colors whitespace-nowrap"
+          className="btn-steel inline-flex items-center justify-center gap-2 px-5 py-3 text-sm whitespace-nowrap"
         >
-          <Sliders className="w-4 h-4 text-[#38BDF8]" />
+          <Sliders className="w-4 h-4 text-[#00E5FF]" />
           <span>Live Quote Simulator</span>
         </button>
       </div>
@@ -659,15 +662,15 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
       aria-label="Interactive 3D Computer Workstation Showcase"
       data-testid="hero-3d-stage"
       data-active-preset={activePreset}
-      className="relative w-full bg-[#070B14] border-b border-[#1E293B] overflow-hidden"
+      className="relative w-full bg-[#0D1117] border-b border-[#8E9BAE]/30 overflow-hidden"
     >
       {/* Mobile & Tablet (< lg): Crisp Hero Copy ABOVE the 3D Stage */}
-      <div className="lg:hidden px-4 sm:px-6 pt-7 pb-6 bg-[#070B14] border-b border-[#1E293B]/80">
+      <div className="lg:hidden px-4 sm:px-6 pt-7 pb-6 bg-[#0D1117] border-b border-[#8E9BAE]/25">
         {heroCopyBlock}
       </div>
 
       {/* Interactive 3D Viewport Container (No bottom 3D controls bar!) */}
-      <div className="relative w-full h-[440px] sm:h-[520px] lg:h-[700px] select-none overflow-hidden bg-[#070B14]">
+      <div className="relative w-full h-[440px] sm:h-[520px] lg:h-[700px] select-none overflow-hidden bg-[#0D1117]">
         {/* Layer 1: Synchronized CSS3D Live skiptheshop.site Monitor Screen */}
         <div
           ref={cssMountRef}
@@ -685,14 +688,14 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
         {/* Graceful Static Fallback if WebGL is unavailable */}
         {webglUnavailable && (
           <div className="absolute inset-0 z-10 bg-dark-grid flex items-center justify-center p-6">
-            <div className="text-center space-y-4 max-w-md">
+            <div className="text-center space-y-4 max-w-md card-metallic p-6">
               <img
-                src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
-                alt="Aubain Design and Digital gaming emblem logo"
+                src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+                alt="Aubain Design and Digital 3D embossed metallic emblem"
                 referrerPolicy="no-referrer"
-                className="w-24 h-24 rounded-2xl mx-auto ring-1 ring-[#38BDF8]/40"
+                className="w-24 h-24 rounded-2xl mx-auto border border-[#8E9BAE]/45 logo-drop-glow"
               />
-              <p className="text-sm text-slate-300">
+              <p className="text-sm text-[#CBD5E1]">
                 Interactive 3D WebGL view is paused on this browser. Explore our live quoting engine
                 and plans using the tabs above.
               </p>
@@ -703,7 +706,7 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
         {/* Desktop Left Contrast Scrim (Fades out when inspecting a clicked 3D component) */}
         <div
           aria-hidden="true"
-          className={`hidden lg:block pointer-events-none absolute inset-y-0 left-0 z-10 w-[48%] bg-gradient-to-r from-[#070B14]/94 via-[#070B14]/70 to-transparent transition-opacity duration-300 ${
+          className={`hidden lg:block pointer-events-none absolute inset-y-0 left-0 z-10 w-[48%] bg-gradient-to-r from-[#0D1117]/95 via-[#0D1117]/75 to-transparent transition-opacity duration-300 ${
             isInspectingModule ? 'opacity-0' : 'opacity-100'
           }`}
         />
@@ -715,8 +718,8 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
 
         {/* Quiet Top-Right Interaction Hint (Only in Desk View) */}
         {!isInspectingModule && (
-          <div className="hidden sm:flex pointer-events-none absolute top-5 right-6 z-20 items-center gap-2 px-3 py-1.5 rounded-lg bg-[#070B14]/88 border border-[#1E293B] text-[11px] text-slate-300 font-mono">
-            <Move3d className="w-3.5 h-3.5 text-[#38BDF8]" />
+          <div className="hidden sm:flex pointer-events-none absolute top-5 right-6 z-20 items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#232931]/90 border border-[#8E9BAE]/40 text-[11px] text-[#CBD5E1] font-mono shadow-lg">
+            <Move3d className="w-3.5 h-3.5 text-[#00E5FF]" />
             <span>Click &amp; hold to rotate · Click any part to inspect</span>
           </div>
         )}
@@ -727,21 +730,21 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
             data-testid="hero-3d-inspect-bar"
             className="pointer-events-none absolute inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-6"
           >
-            <div className="pointer-events-auto w-full max-w-4xl rounded-2xl bg-[#070B14]/95 border border-[#1E293B] shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="pointer-events-auto w-full max-w-4xl card-metallic px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={handleResetView}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-bold text-white transition-colors shrink-0"
+                  className="btn-steel inline-flex items-center gap-1.5 px-3 py-1.5 text-xs shrink-0"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <RotateCcw className="w-3.5 h-3.5 text-[#00E5FF]" />
                   <span>Desk View</span>
                 </button>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-mono uppercase tracking-wider text-[#38BDF8] font-bold">
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-[#00E5FF] font-bold">
                     {currentInfo.eyebrow}
                   </p>
-                  <p className="text-xs sm:text-sm font-bold text-white truncate">
+                  <p className="text-xs sm:text-sm font-bold text-[#F4FAFF] truncate">
                     {currentInfo.title}
                   </p>
                 </div>
@@ -755,8 +758,8 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
                       onClick={handleToggleMonitorInteractive}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
                         monitorInteractive
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                          : 'bg-[#0F172A] hover:bg-[#1E293B] border border-[#38BDF8]/50 text-[#38BDF8]'
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-300/60'
+                          : 'btn-steel text-[#00E5FF]'
                       }`}
                     >
                       <MousePointerClick className="w-3.5 h-3.5" />
@@ -768,10 +771,10 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
                       href="https://www.skiptheshop.site/"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-semibold text-slate-200 whitespace-nowrap"
+                      className="btn-steel inline-flex items-center gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"
                     >
                       <span>skiptheshop.site</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3 h-3 text-[#4FC3F7]" />
                     </a>
                   </>
                 )}
@@ -779,7 +782,7 @@ export function HeroScene3D({ onNavigatePage }: HeroScene3DProps) {
                 <button
                   type="button"
                   onClick={() => onNavigatePage(currentInfo.ctaTarget)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold whitespace-nowrap transition-colors"
+                  className="btn-anodized inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs whitespace-nowrap"
                 >
                   <span>{currentInfo.ctaLabel}</span>
                   <ArrowRight className="w-3.5 h-3.5" />

@@ -4,21 +4,88 @@
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-obsidian: #070b14;
-  --color-obsidian-card: #0f172a;
-  --color-obsidian-border: #1e293b;
-  --color-cobalt: #2563eb;
-  --color-cobalt-hover: #1d4ed8;
-  --color-cyber: #38bdf8;
-  --color-canvas: #f4f7fb;
+  --color-obsidian: #0d1117;
+  --color-obsidian-card: #232931;
+  --color-obsidian-border: #8e9bae;
+  --color-cobalt: #1565c0;
+  --color-cobalt-hover: #0d47a1;
+  --color-cyber: #00e5ff;
+  --color-azure: #4fc3f7;
+  --color-canvas: #0d1117;
+}
+
+:root {
+  /* Core Embossed Metallic 3D Tokens */
+  --bg-obsidian: #0d1117;
+  --surface-gunmetal: #232931;
+  --surface-recessed: #141920;
+  --metal-steel: #8e9bae;
+  --metal-steel-light: #cfd8dc;
+  --chrome-cobalt: #1565c0;
+  --chrome-azure: #4fc3f7;
+  --neon-cyan: #00e5ff;
+  --text-primary: #f4faff;
+  --text-muted: #94a3b8;
+
+  /* 3D Metallic Gradients */
+  --gradient-anodized-blue: linear-gradient(
+    180deg,
+    #80d8ff 0%,
+    #0288d1 35%,
+    #0d47a1 55%,
+    #29b6f6 100%
+  );
+
+  --gradient-brushed-steel: linear-gradient(
+    145deg,
+    #cfd8dc 0%,
+    #78909c 48%,
+    #455a64 52%,
+    #90a4ae 100%
+  );
+
+  --gradient-gunmetal-panel: linear-gradient(
+    160deg,
+    #2c3440 0%,
+    #232931 45%,
+    #181d24 100%
+  );
+
+  --gradient-gunmetal-featured: linear-gradient(
+    160deg,
+    #313b4a 0%,
+    #232931 48%,
+    #151b23 100%
+  );
+
+  /* Embossed & Neon Shadows */
+  --shadow-embossed-panel:
+    inset 0 1px 1px rgba(244, 250, 255, 0.24),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.72),
+    0 12px 28px rgba(0, 0, 0, 0.65);
+
+  --shadow-embossed-featured:
+    inset 0 1px 2px rgba(244, 250, 255, 0.34),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.8),
+    0 16px 36px rgba(0, 0, 0, 0.75),
+    0 0 24px rgba(0, 229, 255, 0.12);
+
+  --glow-neon-cyan:
+    0 0 8px rgba(0, 229, 255, 0.65),
+    0 0 20px rgba(0, 229, 255, 0.25);
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #f4f7fb;
-    color: #0f172a;
+    background-color: var(--bg-obsidian);
+    color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-color: var(--bg-obsidian);
+    color: var(--text-primary);
   }
 
   h1,
@@ -26,46 +93,231 @@
   h3,
   h4 {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.015em;
     text-wrap: balance;
   }
 }
 
 .bg-dark-grid {
-  background-color: #070b14;
+  background-color: #0d1117;
   background-image:
-    radial-gradient(ellipse 80% 55% at 50% -10%, rgba(37, 99, 235, 0.22), transparent 70%),
-    linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
-  background-size: 100% 100%, 40px 40px, 40px 40px;
+    radial-gradient(ellipse 80% 55% at 50% -10%, rgba(21, 101, 192, 0.26), transparent 70%),
+    linear-gradient(to right, rgba(142, 155, 174, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(142, 155, 174, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 44px 44px, 44px 44px;
 }
 
+/* Chamfered Dark-Gunmetal 3D Embossed Metallic Card */
+.card-metallic,
+.card-dark {
+  background: var(--gradient-gunmetal-panel);
+  border: 1px solid rgba(142, 155, 174, 0.38);
+  border-radius: 12px;
+  box-shadow: var(--shadow-embossed-panel);
+  color: var(--text-primary);
+  position: relative;
+  overflow: hidden;
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-metallic::before,
+.card-dark::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10%;
+  right: 10%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--neon-cyan), transparent);
+  box-shadow: var(--glow-neon-cyan);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Chamfered corner bevel accents on metallic surfaces */
+.card-metallic-chamfered {
+  background: var(--gradient-gunmetal-panel);
+  border: 1px solid rgba(142, 155, 174, 0.42);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 1px rgba(244, 250, 255, 0.28),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.78),
+    inset 1px 0 0 rgba(142, 155, 174, 0.25),
+    inset -1px 0 0 rgba(142, 155, 174, 0.25),
+    0 12px 28px rgba(0, 0, 0, 0.65);
+  color: var(--text-primary);
+  position: relative;
+  overflow: hidden;
+}
+
+.card-metallic-chamfered::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--neon-cyan), transparent);
+  box-shadow: var(--glow-neon-cyan);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Featured Embossed Metallic Panel (Primary Focus / Featured Plan / Receipt) */
+.card-metallic-featured {
+  background: var(--gradient-gunmetal-featured);
+  border: 1px solid rgba(79, 195, 247, 0.55);
+  border-radius: 12px;
+  box-shadow: var(--shadow-embossed-featured);
+  color: var(--text-primary);
+  position: relative;
+  overflow: hidden;
+}
+
+.card-metallic-featured::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 6%;
+  right: 6%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #80d8ff 25%, var(--neon-cyan) 50%, #80d8ff 75%, transparent);
+  box-shadow: var(--glow-neon-cyan);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Light-canvas portal cards (used inside Dashboard light workspace) */
 .card-light {
   background: #ffffff;
-  border: 1px solid #dce4f0;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 2px 10px rgba(7, 11, 20, 0.05);
 }
 
 .card-featured-light {
   background: #ffffff;
-  border: 2px solid #070b14;
-  box-shadow: 0 12px 32px rgba(37, 99, 235, 0.12);
+  border: 2px solid #1565c0;
+  box-shadow: 0 12px 28px rgba(21, 101, 192, 0.14);
 }
 
-.card-dark {
-  background: #0f172a;
-  border: 1px solid #1e293b;
+/* Recessed Gunmetal Cavity (for nested stats, tabs, or form wells) */
+.surface-recessed {
+  background: linear-gradient(180deg, #11151c 0%, #171d26 100%);
+  border: 1px solid rgba(142, 155, 174, 0.24);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(244, 250, 255, 0.08);
 }
 
-/* Custom Range Slider (Electric Cobalt Tech) */
+/* Anodized Cobalt-Blue Chrome Primary CTA */
+.btn-anodized {
+  background: var(--gradient-anodized-blue);
+  color: var(--text-primary);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  border: 1px solid #80d8ff;
+  border-radius: 8px;
+  text-shadow: 0 1px 2px rgba(7, 11, 20, 0.65);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.78),
+    inset 0 -2px 3px rgba(7, 25, 64, 0.55),
+    0 4px 16px rgba(0, 229, 255, 0.32);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+}
+
+.btn-anodized:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 3px rgba(255, 255, 255, 0.92),
+    inset 0 -2px 4px rgba(7, 25, 64, 0.5),
+    0 0 20px rgba(0, 229, 255, 0.68);
+}
+
+.btn-anodized:active:not(:disabled) {
+  transform: translateY(0px);
+}
+
+.btn-anodized:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Chamfered Gunmetal / Brushed-Steel Secondary CTA */
+.btn-steel {
+  background: linear-gradient(180deg, #323b48 0%, #232931 55%, #1a1f26 100%);
+  color: var(--text-primary);
+  font-weight: 700;
+  border: 1px solid rgba(142, 155, 174, 0.52);
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 1px rgba(244, 250, 255, 0.25),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.65),
+    0 4px 12px rgba(0, 0, 0, 0.45);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+}
+
+.btn-steel:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(0, 229, 255, 0.7);
+  box-shadow:
+    inset 0 1px 2px rgba(244, 250, 255, 0.32),
+    0 0 14px rgba(0, 229, 255, 0.25);
+}
+
+/* Recessed Metallic Form Inputs */
+.input-metallic {
+  background: #11151c;
+  border: 1px solid rgba(142, 155, 174, 0.38);
+  color: #f4faff;
+  border-radius: 8px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.input-metallic::placeholder {
+  color: #64748b;
+}
+
+.input-metallic:focus {
+  outline: none;
+  border-color: #00e5ff;
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.6),
+    0 0 0 2px rgba(0, 229, 255, 0.22);
+}
+
+/* 3D Embossed Logo Drop-Glow Integration */
+.logo-drop-glow {
+  filter: drop-shadow(0 0 10px rgba(0, 229, 255, 0.38))
+    drop-shadow(0 6px 14px rgba(0, 0, 0, 0.72));
+  transition: filter 180ms ease, transform 180ms ease;
+}
+
+.logo-drop-glow:hover {
+  filter: drop-shadow(0 0 15px rgba(0, 229, 255, 0.62))
+    drop-shadow(0 8px 18px rgba(0, 0, 0, 0.8));
+}
+
+/* Custom Range Slider (Anodized Cobalt & Neon Cyan Rim) */
 input[type="range"].radius-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
   height: 8px;
-  background: #dce4f0;
+  background: linear-gradient(180deg, #11151c 0%, #1c232d 100%);
+  border: 1px solid rgba(142, 155, 174, 0.35);
   border-radius: 9999px;
   outline: none;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7);
 }
 
 input[type="range"].radius-slider::-webkit-slider-thumb {
@@ -74,10 +326,12 @@ input[type="range"].radius-slider::-webkit-slider-thumb {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #2563eb;
+  background: var(--gradient-anodized-blue);
   cursor: pointer;
-  border: 3px solid #ffffff;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  border: 2px solid #80d8ff;
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.8),
+    0 0 12px rgba(0, 229, 255, 0.65);
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -89,10 +343,10 @@ input[type="range"].radius-slider::-moz-range-thumb {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #2563eb;
+  background: var(--gradient-anodized-blue);
   cursor: pointer;
-  border: 3px solid #ffffff;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  border: 2px solid #80d8ff;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.65);
 }
 
 /* Smooth live auto-scroll for the 3D Monitor skiptheshop.site screen */
@@ -117,4 +371,3 @@ input[type="range"].radius-slider::-moz-range-thumb {
     animation: none;
   }
 }
-

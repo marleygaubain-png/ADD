@@ -6,17 +6,24 @@ import {
   Clock,
   CreditCard,
   Eraser,
+  ExternalLink,
   FileSignature,
   Globe,
   KeyRound,
   Lock,
   PenTool,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import { INCLUDED_DOMAIN_MAX_ANNUAL } from '../lib/contract';
 import { MAINTENANCE_MONTHLY_RATE, PACKAGE_ADDONS_MAP, PLANS, formatCurrency } from '../lib/pricing';
+import {
+  detectEmbeddedIframe,
+  isTrustedStripeCheckoutUrl,
+  shouldUseExternalTabForStripe,
+} from '../lib/stripeHandoff';
 import type { AddonId, ClientPortalSnapshot, DigitalContract, PlanId } from '../types';
 
 interface SanitizedProposal {
@@ -75,6 +82,15 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
   const [signError, setSignError] = useState<string | null>(null);
   const [hasDrawn, setHasDrawn] = useState(false);
 
+  const [serverStripeAvailable, setServerStripeAvailable] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'stripe'>('card');
+  const [pendingStripeSession, setPendingStripeSession] = useState<{
+    checkoutUrl: string;
+    sessionId: string;
+  } | null>(null);
+  const [verifyingStripe, setVerifyingStripe] = useState(false);
+  const [stripeHint, setStripeHint] = useState<string | null>(null);
+
   const [unlockedAuth, setUnlockedAuth] = useState<{
     clientToken: string;
     snapshot: ClientPortalSnapshot;
@@ -106,9 +122,72 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
     }
   };
 
+  const checkPendingStripeOnboarding = async (sessionId: string, manual = false) => {
+    if (!sessionId) return;
+    if (manual) {
+      setVerifyingStripe(true);
+      setStripeHint(null);
+    }
+    try {
+      const res = await fetch(`/api/proposals/${encodeURIComponent(token)}/complete-stripe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.verified && data.contract) {
+        setContract(data.contract);
+        setProposal((prev) => (prev ? { ...prev, status: 'contract_signed' } : prev));
+        setPendingStripeSession(null);
+        if (data.clientToken && data.portalSnapshot) {
+          setUnlockedAuth({
+            clientToken: data.clientToken,
+            snapshot: data.portalSnapshot,
+          });
+        }
+        return;
+      }
+      if (manual) {
+        setStripeHint(
+          'Waiting for Stripe payment confirmation — complete checkout in the Stripe tab, then click Verify again.'
+        );
+      }
+    } catch {
+      if (manual) {
+        setStripeHint('Unable to check Stripe payment status right now. Try again in a moment.');
+      }
+    } finally {
+      if (manual) {
+        setVerifyingStripe(false);
+      }
+    }
+  };
+
   useEffect(() => {
     fetchProposal();
+    fetch('/api/checkout/config')
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.mode === 'stripe') {
+          setServerStripeAvailable(true);
+        }
+      })
+      .catch(() => {});
+
+    const params = new URLSearchParams(window.location.search);
+    const returnedSessionId = params.get('session_id');
+    if (params.get('proposal_stripe') === 'success' && returnedSessionId) {
+      void checkPendingStripeOnboarding(returnedSessionId, true);
+    }
   }, [token]);
+
+  useEffect(() => {
+    if (!pendingStripeSession?.sessionId) return;
+    const timer = window.setInterval(() => {
+      void checkPendingStripeOnboarding(pendingStripeSession.sessionId, false);
+    }, 2800);
+    return () => window.clearInterval(timer);
+  }, [pendingStripeSession?.sessionId, token]);
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -217,6 +296,45 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
 
     setSigning(true);
     try {
+      if (paymentMethod === 'stripe' && serverStripeAvailable) {
+        const res = await fetch(
+          `/api/proposals/${encodeURIComponent(token)}/create-stripe-session`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              signerName: signerName.trim(),
+              agreedToTerms,
+              agreedToAutopayAndNonRefundable,
+              agreedToDomainAndApiBilling,
+              signatureDataUrl: signatureDataUrl || undefined,
+              portalLoginEmail: portalLoginEmail.trim(),
+              portalPassword,
+              portalPasswordConfirm,
+            }),
+          }
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          setSignError(data.error || 'Unable to start Stripe Checkout.');
+          return;
+        }
+        if (!isTrustedStripeCheckoutUrl(data.checkoutUrl)) {
+          setSignError('Received an invalid Stripe Checkout URL.');
+          return;
+        }
+        if (shouldUseExternalTabForStripe(detectEmbeddedIframe())) {
+          setPendingStripeSession({
+            checkoutUrl: data.checkoutUrl,
+            sessionId: data.sessionId,
+          });
+          setStripeHint(null);
+          return;
+        }
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+
       const res = await fetch(`/api/proposals/${encodeURIComponent(token)}/sign`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -267,9 +385,10 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
-              src="/assets/add-gaming-logo.png"
-              alt="Aubain Design and Digital"
-              className="w-10 h-10 rounded-xl bg-[#070B14] p-1 border border-slate-800 object-contain"
+              src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+              alt="Aubain Design and Digital 3D metallic shield logo"
+              referrerPolicy="no-referrer"
+              className="w-10 h-10 rounded-lg bg-[#0D1117] border border-[#8E9BAE]/55 object-cover logo-drop-glow shrink-0"
             />
             <div>
               <p className="text-sm font-extrabold text-[#070B14]">Aubain Design &amp; Digital (ADD)</p>
@@ -678,7 +797,7 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                         </div>
                       </div>
 
-                      {/* STEP 2: Required Autopay Card Information */}
+                      {/* STEP 2: Required Autopay Card or Stripe Checkout */}
                       <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
@@ -695,71 +814,135 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                               </p>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            data-testid="onboarding-fill-test-card"
-                            onClick={fillTestCard}
-                            className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] cursor-pointer"
-                          >
-                            Fill Test Card
-                          </button>
+                          {paymentMethod === 'card' && (
+                            <button
+                              type="button"
+                              data-testid="onboarding-fill-test-card"
+                              onClick={fillTestCard}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] cursor-pointer"
+                            >
+                              Fill Test Card
+                            </button>
+                          )}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-                          <div className="sm:col-span-3">
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Card Number *
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              autoComplete="cc-number"
-                              data-testid="onboarding-card-number"
-                              placeholder="4242 4242 4242 4242"
-                              value={cardNumber}
-                              onChange={(e) => setCardNumber(formatCardInput(e.target.value))}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-                            />
+                        {serverStripeAvailable && (
+                          <div
+                            role="tablist"
+                            aria-label="Autopay Method"
+                            className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 rounded-xl bg-white border border-slate-200"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              data-testid="onboarding-method-card"
+                              aria-selected={paymentMethod === 'card'}
+                              onClick={() => {
+                                setPaymentMethod('card');
+                                setPendingStripeSession(null);
+                                setSignError(null);
+                              }}
+                              className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                                paymentMethod === 'card'
+                                  ? 'bg-[#070B14] text-white'
+                                  : 'text-slate-600 hover:text-[#070B14]'
+                              }`}
+                            >
+                              <CreditCard className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <span>Direct Autopay Card</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              data-testid="onboarding-method-stripe"
+                              aria-selected={paymentMethod === 'stripe'}
+                              onClick={() => {
+                                setPaymentMethod('stripe');
+                                setSignError(null);
+                              }}
+                              className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                                paymentMethod === 'stripe'
+                                  ? 'bg-[#070B14] text-white'
+                                  : 'text-slate-600 hover:text-[#070B14]'
+                              }`}
+                            >
+                              <Lock className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <span>Pay &amp; Enroll Autopay with Stripe</span>
+                            </button>
                           </div>
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Expiry (MM/YY) *
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              autoComplete="cc-exp"
-                              data-testid="onboarding-card-expiry"
-                              placeholder="12/29"
-                              value={cardExpiry}
-                              onChange={(e) => setCardExpiry(formatExpiryInput(e.target.value))}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-                            />
+                        )}
+
+                        {paymentMethod === 'stripe' && serverStripeAvailable ? (
+                          <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-slate-700 space-y-1.5">
+                            <p className="font-extrabold text-[#070B14] flex items-center gap-1.5">
+                              <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
+                              <span>Live Stripe Hosted Checkout &amp; Autopay Enrollment</span>
+                            </p>
+                            <p className="leading-relaxed">
+                              Complete Step 1 (Signature), Step 3 (Portal Login), and the 3 checkboxes
+                              below, then click <strong>Sign &amp; Pay with Stripe</strong> to open
+                              your secure Stripe payment page.
+                            </p>
                           </div>
-                          <div className="sm:col-span-1">
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              CVC *
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              autoComplete="cc-csc"
-                              data-testid="onboarding-card-cvc"
-                              placeholder="424"
-                              maxLength={4}
-                              value={cardCvc}
-                              onChange={(e) =>
-                                setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))
-                              }
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-                            />
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          Card numbers are validated securely and never stored in raw form — only card
-                          brand and last 4 digits are retained on your billing profile.
-                        </p>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
+                              <div className="sm:col-span-3">
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                  Card Number *
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="cc-number"
+                                  data-testid="onboarding-card-number"
+                                  placeholder="4242 4242 4242 4242"
+                                  value={cardNumber}
+                                  onChange={(e) => setCardNumber(formatCardInput(e.target.value))}
+                                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                                />
+                              </div>
+                              <div className="sm:col-span-2">
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                  Expiry (MM/YY) *
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="cc-exp"
+                                  data-testid="onboarding-card-expiry"
+                                  placeholder="12/29"
+                                  value={cardExpiry}
+                                  onChange={(e) => setCardExpiry(formatExpiryInput(e.target.value))}
+                                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                                />
+                              </div>
+                              <div className="sm:col-span-1">
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                  CVC *
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="cc-csc"
+                                  data-testid="onboarding-card-cvc"
+                                  placeholder="424"
+                                  maxLength={4}
+                                  value={cardCvc}
+                                  onChange={(e) =>
+                                    setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))
+                                  }
+                                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                                />
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                              <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              Card numbers are validated securely and never stored in raw form — only card
+                              brand and last 4 digits are retained on your billing profile.
+                            </p>
+                          </>
+                        )}
                       </div>
 
                       {/* STEP 3: Create Client Portal Login */}
@@ -884,23 +1067,106 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                         </label>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          Timestamped SHA-256 E-Signature + Instant Client Portal Unlock
-                        </span>
-                        <button
-                          type="submit"
-                          disabled={signing}
-                          data-testid="esign-submit-btn"
-                          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                      {pendingStripeSession ? (
+                        <div
+                          data-testid="onboarding-stripe-handoff-panel"
+                          className="p-5 rounded-2xl bg-blue-50 border-2 border-[#2563EB] space-y-4"
                         >
-                          <Sparkles className="w-4 h-4" />
-                          {signing
-                            ? 'Completing Setup...'
-                            : 'Sign Contract, Enable Autopay & Unlock Portal'}
-                        </button>
-                      </div>
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-100 text-[#1D4ED8] text-[11px] font-extrabold uppercase tracking-wider">
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Stripe Checkout Session Ready
+                            </span>
+                            <h4 className="font-display font-extrabold text-base text-[#070B14]">
+                              Finish Your {formatCurrency(contract.setupFee)} Setup &amp; Autopay Enrollment on Stripe
+                            </h4>
+                            <p className="text-xs text-slate-700 leading-relaxed">
+                              Stripe Hosted Checkout opens in its own full browser tab so it never
+                              gets blocked inside an embedded preview frame. Click below to pay on
+                              Stripe — this page automatically unlocks your Client Portal as soon as
+                              Stripe confirms payment.
+                            </p>
+                          </div>
+
+                          <a
+                            href={pendingStripeSession.checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="onboarding-open-stripe-tab-btn"
+                            className="w-full py-3.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-extrabold transition-colors flex items-center justify-center gap-2 shadow-sm"
+                          >
+                            <Lock className="w-4 h-4" />
+                            <span>
+                              Open Stripe Checkout ({formatCurrency(contract.setupFee)} + Autopay)
+                            </span>
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
+
+                          {stripeHint && (
+                            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+                              {stripeHint}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              data-testid="onboarding-verify-stripe-btn"
+                              disabled={verifyingStripe}
+                              onClick={() =>
+                                void checkPendingStripeOnboarding(
+                                  pendingStripeSession.sessionId,
+                                  true
+                                )
+                              }
+                              className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold text-[#070B14] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 text-[#2563EB] ${
+                                  verifyingStripe ? 'animate-spin' : ''
+                                }`}
+                              />
+                              <span>
+                                {verifyingStripe
+                                  ? 'Checking Stripe...'
+                                  : 'I Completed Stripe Payment — Verify & Unlock Portal'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPendingStripeSession(null);
+                                setStripeHint(null);
+                              }}
+                              className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-[#070B14] cursor-pointer"
+                            >
+                              Edit Details or Switch to Direct Card
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                            Timestamped SHA-256 E-Signature + Instant Client Portal Unlock
+                          </span>
+                          <button
+                            type="submit"
+                            disabled={signing}
+                            data-testid="esign-submit-btn"
+                            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Sparkles className="w-4 h-4" />
+                            {signing
+                              ? 'Preparing Secure Setup...'
+                              : paymentMethod === 'stripe' && serverStripeAvailable
+                              ? `Sign Contract & Pay with Stripe (${formatCurrency(
+                                  contract.setupFee
+                                )})`
+                              : 'Sign Contract, Enable Autopay & Unlock Portal'}
+                          </button>
+                        </div>
+                      )}
                     </form>
                   )}
                 </div>

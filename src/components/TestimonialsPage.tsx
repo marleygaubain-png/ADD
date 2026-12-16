@@ -183,20 +183,22 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
       className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12"
     >
       {/* Hero Summary Banner */}
-      <div className="rounded-3xl bg-[#070B14] border border-[#1E293B] p-6 sm:p-10 text-white shadow-xl">
+      <div className="card-metallic-featured p-6 sm:p-10 text-[#F4FAFF]">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-4">
-            <p className="text-xs font-mono font-bold uppercase tracking-widest text-[#38BDF8]">
+            <p className="text-xs font-mono font-bold uppercase tracking-widest text-[#00E5FF]">
               Verified Client Testimonials · Google &amp; Website Reviews
             </p>
             <h1
               id="testimonials-heading"
-              className="font-display font-extrabold text-3xl sm:text-4xl lg:text-[42px] leading-tight text-white"
+              className="font-display font-extrabold text-3xl sm:text-4xl lg:text-[42px] leading-tight text-[#F4FAFF]"
             >
               Real Results From Businesses Powered by{' '}
-              <span className="text-[#38BDF8]">Aubain Design &amp; Digital</span>
+              <span className="bg-gradient-to-r from-[#4FC3F7] to-[#00E5FF] bg-clip-text text-transparent">
+                Aubain Design &amp; Digital
+              </span>
             </h1>
-            <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
+            <p className="text-sm sm:text-base text-[#CBD5E1] leading-relaxed max-w-2xl">
               Read verified Google Reviews and direct Website Reviews from real business owners
               running custom quoting engines, 1-hour &amp; 2-hour booking blocks, and Day-One
               brand kits built by ADD.
@@ -209,7 +211,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
                     .getElementById('write-website-review')
                     ?.scrollIntoView({ behavior: 'smooth' })
                 }
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm transition-colors"
+                className="btn-anodized inline-flex items-center gap-2 px-5 py-2.5 text-sm"
               >
                 <MessageSquarePlus className="w-4 h-4" />
                 <span>Write a Website Review</span>
@@ -217,45 +219,47 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
               <button
                 type="button"
                 onClick={() => onNavigatePage('pricing')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-white font-semibold text-sm transition-colors"
+                className="btn-steel inline-flex items-center gap-2 px-5 py-2.5 text-sm"
               >
                 <span>View Founding 10 Rates</span>
-                <ArrowRight className="w-4 h-4 text-[#38BDF8]" />
+                <ArrowRight className="w-4 h-4 text-[#00E5FF]" />
               </button>
             </div>
           </div>
 
           <div className="lg:col-span-5 grid grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-[#0F172A] border border-[#1E293B] p-4 text-center">
+            <div className="rounded-xl surface-recessed p-4 text-center">
               <div className="flex items-center justify-center gap-1 text-amber-400 mb-1">
                 <Star className="w-4 h-4 fill-amber-400" />
-                <span className="font-mono font-extrabold text-2xl text-white">{stats.avg}</span>
+                <span className="font-mono tabular-nums font-extrabold text-2xl text-[#F4FAFF]">
+                  {stats.avg}
+                </span>
               </div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8E9BAE]">
                 Avg Rating
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#0F172A] border border-[#1E293B] p-4 text-center">
+            <div className="rounded-xl surface-recessed p-4 text-center">
               <div className="flex items-center justify-center gap-1.5 mb-1">
                 <GoogleMark />
-                <span className="font-mono font-extrabold text-2xl text-white">
+                <span className="font-mono tabular-nums font-extrabold text-2xl text-[#F4FAFF]">
                   {stats.googleCount}
                 </span>
               </div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8E9BAE]">
                 Google Reviews
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#0F172A] border border-[#1E293B] p-4 text-center">
+            <div className="rounded-xl surface-recessed p-4 text-center">
               <div className="flex items-center justify-center gap-1.5 mb-1">
-                <Globe className="w-4 h-4 text-[#38BDF8]" />
-                <span className="font-mono font-extrabold text-2xl text-white">
+                <Globe className="w-4 h-4 text-[#00E5FF]" />
+                <span className="font-mono tabular-nums font-extrabold text-2xl text-[#F4FAFF]">
                   {stats.websiteCount}
                 </span>
               </div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8E9BAE]">
                 Website Reviews
               </p>
             </div>
@@ -268,7 +272,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
         <div
           role="tablist"
           aria-label="Filter reviews by source"
-          className="inline-flex flex-wrap items-center gap-2 bg-white border border-[#DCE4F0] p-1.5 rounded-2xl shadow-sm"
+          className="inline-flex flex-wrap items-center gap-2 surface-recessed p-1.5 rounded-xl"
         >
           {(
             [
@@ -286,14 +290,14 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
                 aria-selected={active}
                 data-testid={`reviews-filter-${tab.id}`}
                 onClick={() => setSourceFilter(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer ${
                   active
-                    ? 'bg-[#070B14] text-white shadow-sm'
-                    : 'text-slate-600 hover:text-[#070B14] hover:bg-slate-100'
+                    ? 'btn-anodized text-sm'
+                    : 'text-[#CBD5E1] hover:text-[#F4FAFF] hover:bg-[#232931]'
                 }`}
               >
                 {tab.id === 'google' && <GoogleMark />}
-                {tab.id === 'website' && <Globe className="w-4 h-4 text-[#2563EB]" />}
+                {tab.id === 'website' && <Globe className="w-4 h-4 text-[#00E5FF]" />}
                 <span>{tab.label}</span>
               </button>
             );
@@ -304,11 +308,11 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
           href="https://www.google.com/search?q=Aubain+Design+and+Digital+reviews"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DCE4F0] text-xs font-bold text-[#070B14] transition-colors self-start sm:self-auto"
+          className="btn-steel inline-flex items-center gap-2 px-4 py-2.5 text-xs self-start sm:self-auto"
         >
           <GoogleMark />
           <span>Review Us on Google</span>
-          <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+          <ExternalLink className="w-3.5 h-3.5 text-[#8E9BAE]" />
         </a>
       </div>
 
@@ -316,10 +320,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((n) => (
-            <div
-              key={n}
-              className="h-56 rounded-2xl bg-white border border-[#DCE4F0] animate-pulse"
-            />
+            <div key={n} className="h-56 card-metallic animate-pulse" />
           ))}
         </div>
       ) : (
@@ -330,61 +331,62 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
               <article
                 key={review.id}
                 data-testid={`review-card-${review.source}`}
-                className="card-light rounded-2xl p-6 flex flex-col justify-between gap-4 hover:border-[#2563EB]/50 transition-colors"
+                className="card-metallic p-6 flex flex-col justify-between gap-4 hover:border-[#00E5FF]/55"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-0.5" aria-label={`${review.rating} out of 5 stars`}>
+                    <div
+                      className="flex items-center gap-0.5"
+                      aria-label={`${review.rating} out of 5 stars`}
+                    >
                       {[1, 2, 3, 4, 5].map((star) => (
                         <Star
                           key={star}
                           className={`w-4 h-4 ${
                             star <= review.rating
                               ? 'text-amber-400 fill-amber-400'
-                              : 'text-slate-200'
+                              : 'text-slate-600'
                           }`}
                         />
                       ))}
                     </div>
 
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                        isGoogle
-                          ? 'bg-slate-50 border-slate-200 text-slate-800'
-                          : 'bg-blue-50 border-blue-200 text-[#1D4ED8]'
-                      }`}
-                    >
-                      {isGoogle ? <GoogleMark /> : <Globe className="w-3.5 h-3.5 text-[#2563EB]" />}
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-[#8E9BAE]">
+                      {isGoogle ? (
+                        <GoogleMark />
+                      ) : (
+                        <Globe className="w-3.5 h-3.5 text-[#00E5FF]" />
+                      )}
                       <span>{isGoogle ? 'Google Review' : 'Website Review'}</span>
                     </span>
                   </div>
 
-                  <h2 className="font-display font-bold text-lg text-[#070B14] leading-snug">
+                  <h2 className="font-display font-bold text-lg text-[#F4FAFF] leading-snug">
                     {review.title}
                   </h2>
 
-                  <p className="text-sm text-slate-600 leading-relaxed flex items-start gap-2">
-                    <Quote className="w-4 h-4 text-[#38BDF8] shrink-0 mt-0.5" />
+                  <p className="text-sm text-[#CBD5E1] leading-relaxed flex items-start gap-2">
+                    <Quote className="w-4 h-4 text-[#00E5FF] shrink-0 mt-0.5" />
                     <span>{review.comment}</span>
                   </p>
                 </div>
 
-                <div className="pt-4 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
+                <div className="pt-4 border-t border-[#8E9BAE]/25 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-bold text-sm text-[#070B14] truncate flex items-center gap-1.5">
+                    <p className="font-bold text-sm text-[#F4FAFF] truncate flex items-center gap-1.5">
                       <span>{review.authorName}</span>
                       {review.verified && (
                         <BadgeCheck
-                          className="w-4 h-4 text-[#2563EB] shrink-0"
+                          className="w-4 h-4 text-[#00E5FF] shrink-0"
                           aria-label="Verified Client"
                         />
                       )}
                     </p>
-                    <p className="text-xs font-medium text-slate-500 truncate">
+                    <p className="text-xs font-medium text-[#8E9BAE] truncate">
                       {review.businessName}
                     </p>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                  <span className="text-[11px] font-mono text-[#8E9BAE] shrink-0">
                     {review.createdAt}
                   </span>
                 </div>
@@ -397,25 +399,25 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
       {/* Submit a Website Review Form */}
       <div
         id="write-website-review"
-        className="card-light rounded-3xl p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+        className="card-metallic p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
       >
         <div className="lg:col-span-5 space-y-4">
-          <p className="text-xs font-mono font-bold uppercase tracking-widest text-[#2563EB]">
+          <p className="text-xs font-mono font-bold uppercase tracking-widest text-[#00E5FF]">
             Share Your Experience
           </p>
-          <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#070B14]">
+          <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#F4FAFF]">
             Leave a Website Review
           </h2>
-          <p className="text-sm text-slate-600 leading-relaxed">
+          <p className="text-sm text-[#CBD5E1] leading-relaxed">
             Worked with Aubain Design and Digital on a custom booking site, 3D logo, or Day-One
             launch kit? Post a direct website review below so future business owners can see your
             experience.
           </p>
-          <div className="rounded-2xl bg-[#070B14] text-white p-5 space-y-2 border border-[#1E293B]">
-            <p className="text-xs font-mono uppercase tracking-wider text-[#38BDF8] font-bold">
+          <div className="rounded-xl surface-recessed p-5 space-y-2">
+            <p className="text-xs font-mono uppercase tracking-wider text-[#00E5FF] font-bold">
               Prefer Google Reviews?
             </p>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-[#94A3B8] leading-relaxed">
               You can post a verified Google Review directly on our Google Business Profile, and it
               will be featured alongside our Website Reviews here.
             </p>
@@ -431,7 +433,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
           {formError && (
             <div
               role="alert"
-              className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold"
+              className="p-3.5 rounded-xl bg-red-950/70 border border-red-500/45 text-red-200 text-xs font-semibold"
             >
               {formError}
             </div>
@@ -441,9 +443,9 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
             <div
               role="status"
               data-testid="review-submitted-banner"
-              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2"
+              className="p-3.5 rounded-xl bg-emerald-950/60 border border-emerald-400/40 text-emerald-200 text-xs font-semibold flex items-center gap-2"
             >
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>{submittedNotice}</span>
             </div>
           )}
@@ -452,7 +454,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
             <div>
               <label
                 htmlFor="review-author"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
               >
                 Your Name *
               </label>
@@ -463,14 +465,14 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
                 value={authorName}
                 onChange={(e) => setAuthorName(e.target.value)}
                 placeholder="Jordan Ellis"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                className="input-metallic w-full px-3.5 py-2.5 text-sm"
               />
             </div>
 
             <div>
               <label
                 htmlFor="review-business"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
               >
                 Business Name *
               </label>
@@ -481,14 +483,14 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
                 placeholder="Apex Auto Detailing"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                className="input-metallic w-full px-3.5 py-2.5 text-sm"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5">
                 Star Rating *
               </span>
               <div className="flex items-center gap-1.5">
@@ -498,16 +500,16 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
                     type="button"
                     aria-label={`Rate ${star} out of 5 stars`}
                     onClick={() => setRating(star)}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
+                    className="p-1.5 rounded-lg hover:bg-[#141920] transition-colors cursor-pointer"
                   >
                     <Star
                       className={`w-6 h-6 ${
-                        star <= rating ? 'text-amber-400 fill-amber-400' : 'text-slate-300'
+                        star <= rating ? 'text-amber-400 fill-amber-400' : 'text-slate-600'
                       }`}
                     />
                   </button>
                 ))}
-                <span className="text-xs font-mono font-bold text-slate-600 ml-1">
+                <span className="text-xs font-mono font-bold text-[#CBD5E1] ml-1">
                   {rating}.0 / 5.0
                 </span>
               </div>
@@ -516,7 +518,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
             <div>
               <label
                 htmlFor="review-title"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
               >
                 Review Headline *
               </label>
@@ -527,7 +529,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Fast launch and clean booking flow"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                className="input-metallic w-full px-3.5 py-2.5 text-sm"
               />
             </div>
           </div>
@@ -535,7 +537,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
           <div>
             <label
               htmlFor="review-comment"
-              className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+              className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
             >
               Your Review *
             </label>
@@ -546,7 +548,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               placeholder="Tell other business owners how ADD helped your website, branding, or booking workflow..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB] resize-none"
+              className="input-metallic w-full px-3.5 py-2.5 text-sm resize-none"
             />
           </div>
 
@@ -554,7 +556,7 @@ export function TestimonialsPage({ user, onNavigatePage }: TestimonialsPageProps
             type="submit"
             disabled={submitting}
             data-testid="submit-review-btn"
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors"
+            className="btn-anodized inline-flex items-center justify-center gap-2 px-6 py-3 text-sm"
           >
             <Send className="w-4 h-4" />
             <span>{submitting ? 'Publishing Review...' : 'Publish Website Review'}</span>

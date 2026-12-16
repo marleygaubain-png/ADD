@@ -93,19 +93,19 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
       aria-labelledby="contact-heading"
       className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10"
     >
-      {/* Top Dark Obsidian Header */}
-      <div className="rounded-3xl bg-[#070B14] border border-[#1E293B] p-6 sm:p-10 text-white shadow-xl">
+      {/* Top Metallic Hero Header */}
+      <div className="card-metallic-featured p-6 sm:p-10 text-[#F4FAFF]">
         <div className="max-w-3xl space-y-4">
-          <p className="text-xs font-mono font-bold uppercase tracking-widest text-[#38BDF8]">
+          <p className="text-xs font-mono font-bold uppercase tracking-widest text-[#00E5FF]">
             Direct Access · Aubain Design and Digital (ADD)
           </p>
           <h1
             id="contact-heading"
-            className="font-display font-extrabold text-3xl sm:text-4xl lg:text-[44px] leading-tight text-white"
+            className="font-display font-extrabold text-3xl sm:text-4xl lg:text-[44px] leading-tight text-[#F4FAFF]"
           >
             Contact Us About Your Custom Website Build
           </h1>
-          <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+          <p className="text-sm sm:text-base text-[#CBD5E1] leading-relaxed">
             Have a question about our Founding {FOUNDING_CLIENT_LIMIT} Client rates, optional
             website maintenance, Day-One branding add-ons, or custom quoting rules for your
             industry? Send us a direct message below and we will reply within one business day.
@@ -116,45 +116,45 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
       {/* Main 2-Column Contact Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Direct Contact Channels */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="card-light rounded-2xl p-6 space-y-5">
-            <h2 className="font-display font-bold text-xl text-[#070B14]">
+        <div className="lg:col-span-5 space-y-5">
+          <div className="card-metallic p-6 space-y-5">
+            <h2 className="font-display font-bold text-xl text-[#F4FAFF]">
               How to Reach Aubain Design &amp; Digital
             </h2>
 
             <div className="space-y-4">
               <div className="flex items-start gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-                  <Mail className="w-5 h-5 text-[#2563EB]" />
+                <div className="w-10 h-10 rounded-xl surface-recessed flex items-center justify-center shrink-0">
+                  <Mail className="w-5 h-5 text-[#00E5FF]" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#8E9BAE]">
                     Direct Email
                   </p>
                   <a
                     href="mailto:hello@aubaindesign.digital"
-                    className="font-semibold text-sm text-[#070B14] hover:text-[#2563EB] transition-colors"
+                    className="font-semibold text-sm text-[#F4FAFF] hover:text-[#00E5FF] transition-colors"
                   >
                     hello@aubaindesign.digital
                   </a>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-[#94A3B8] mt-0.5">
                     For project scopes, custom quotes, and client support.
                   </p>
                 </div>
               </div>
 
               <div className="flex items-start gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-                  <Clock className="w-5 h-5 text-[#2563EB]" />
+                <div className="w-10 h-10 rounded-xl surface-recessed flex items-center justify-center shrink-0">
+                  <Clock className="w-5 h-5 text-[#00E5FF]" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#8E9BAE]">
                     Response Time &amp; Turnaround
                   </p>
-                  <p className="font-semibold text-sm text-[#070B14]">
+                  <p className="font-semibold text-sm text-[#F4FAFF]">
                     Same-Day / Under 24 Hours
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-[#94A3B8] mt-0.5">
                     Standard builds ship in 2 weeks · Priority Turnaround (+$150) ships in under 2
                     weeks.
                   </p>
@@ -162,17 +162,17 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
               </div>
 
               <div className="flex items-start gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-                  <MapPin className="w-5 h-5 text-[#2563EB]" />
+                <div className="w-10 h-10 rounded-xl surface-recessed flex items-center justify-center shrink-0">
+                  <MapPin className="w-5 h-5 text-[#00E5FF]" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#8E9BAE]">
                     Location &amp; Coverage
                   </p>
-                  <p className="font-semibold text-sm text-[#070B14]">
+                  <p className="font-semibold text-sm text-[#F4FAFF]">
                     Northern Utah · Serving Businesses Nationwide
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-[#94A3B8] mt-0.5">
                     Remote onboarding for any local, mobile, studio, or online business.
                   </p>
                 </div>
@@ -180,12 +180,12 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#070B14] border border-[#1E293B] p-6 text-white space-y-4">
-            <div className="flex items-center gap-2 text-[#38BDF8] text-xs font-mono font-bold uppercase tracking-wider">
+          <div className="card-metallic p-6 text-[#F4FAFF] space-y-4">
+            <div className="flex items-center gap-2 text-[#00E5FF] text-xs font-mono font-bold uppercase tracking-wider">
               <ShieldCheck className="w-4 h-4" />
               <span>Want to Explore First?</span>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-[#CBD5E1] leading-relaxed">
               Test how automated quoting works for your business type in our Live Simulator, or
               review the Founding {FOUNDING_CLIENT_LIMIT} Client packages before messaging us.
             </p>
@@ -193,7 +193,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
               <button
                 type="button"
                 onClick={() => onNavigatePage('pricing')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition-colors"
+                className="btn-anodized inline-flex items-center gap-1.5 px-4 py-2 text-xs"
               >
                 <span>Plans &amp; Pricing</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -201,9 +201,9 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
               <button
                 type="button"
                 onClick={() => onNavigatePage('simulator')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] border border-[#1E293B] text-white text-xs font-semibold transition-colors"
+                className="btn-steel inline-flex items-center gap-1.5 px-4 py-2 text-xs"
               >
-                <Sliders className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <Sliders className="w-3.5 h-3.5 text-[#00E5FF]" />
                 <span>Live Simulator</span>
               </button>
             </div>
@@ -211,16 +211,16 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
         </div>
 
         {/* Right: Contact Form */}
-        <div className="lg:col-span-7 card-light rounded-2xl p-6 sm:p-8">
-          <div className="flex items-center gap-2.5 mb-5">
-            <div className="w-9 h-9 rounded-xl bg-[#070B14] text-[#38BDF8] flex items-center justify-center">
+        <div className="lg:col-span-7 card-metallic p-6 sm:p-8">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-9 h-9 rounded-xl surface-recessed text-[#00E5FF] flex items-center justify-center shrink-0">
               <MessageSquare className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="font-display font-bold text-xl text-[#070B14]">
+              <h2 className="font-display font-bold text-xl text-[#F4FAFF]">
                 Send Us a Direct Message
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#94A3B8]">
                 Goes straight to the Aubain Design and Digital team.
               </p>
             </div>
@@ -229,25 +229,26 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
           {sentConfirmation ? (
             <div
               data-testid="contact-success-card"
-              className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 space-y-4"
+              className="rounded-xl bg-emerald-950/60 border border-emerald-400/40 p-6 space-y-4"
             >
               <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <h3 className="font-display font-bold text-lg text-emerald-950">
+                  <h3 className="font-display font-bold text-lg text-[#F4FAFF]">
                     Message Received, {sentConfirmation.name}!
                   </h3>
-                  <p className="text-sm text-emerald-800 leading-relaxed">
+                  <p className="text-sm text-emerald-100 leading-relaxed">
                     We logged your inquiry about{' '}
-                    <span className="font-semibold">{sentConfirmation.topic}</span>. Someone from
-                    Aubain Design and Digital will follow up directly within one business day.
+                    <span className="font-semibold text-[#F4FAFF]">{sentConfirmation.topic}</span>.
+                    Someone from Aubain Design and Digital will follow up directly within one
+                    business day.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSentConfirmation(null)}
-                className="px-4 py-2 rounded-xl bg-[#070B14] hover:bg-[#0F172A] text-white text-xs font-bold transition-colors"
+                className="btn-steel px-4 py-2 text-xs"
               >
                 Send Another Message
               </button>
@@ -257,7 +258,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
               {error && (
                 <div
                   role="alert"
-                  className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold"
+                  className="p-3.5 rounded-xl bg-red-950/70 border border-red-500/45 text-red-200 text-xs font-semibold"
                 >
                   {error}
                 </div>
@@ -267,7 +268,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                 <div>
                   <label
                     htmlFor="contact-name"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
                   >
                     Your Name *
                   </label>
@@ -278,14 +279,14 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Alex Morgan"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    className="input-metallic w-full px-3.5 py-2.5 text-sm"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="contact-business"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
                   >
                     Business Name (Optional)
                   </label>
@@ -295,7 +296,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                     value={businessName}
                     onChange={(e) => setBusinessName(e.target.value)}
                     placeholder="Morgan Mobile Services"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    className="input-metallic w-full px-3.5 py-2.5 text-sm"
                   />
                 </div>
               </div>
@@ -304,7 +305,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                 <div>
                   <label
                     htmlFor="contact-reply"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
                   >
                     Email or Phone Number *
                   </label>
@@ -315,14 +316,14 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                     value={emailOrPhone}
                     onChange={(e) => setEmailOrPhone(e.target.value)}
                     placeholder="alex@yourbusiness.com or (801) 555-0192"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    className="input-metallic w-full px-3.5 py-2.5 text-sm"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="contact-topic"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
                   >
                     Topic *
                   </label>
@@ -330,10 +331,10 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                     id="contact-topic"
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB]"
+                    className="input-metallic w-full px-3.5 py-2.5 text-sm"
                   >
                     {CONTACT_TOPICS.map((t) => (
-                      <option key={t} value={t}>
+                      <option key={t} value={t} className="bg-[#141920] text-[#F4FAFF]">
                         {t}
                       </option>
                     ))}
@@ -344,7 +345,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
               <div>
                 <label
                   htmlFor="contact-message"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-[#CBD5E1] mb-1.5"
                 >
                   How Can We Help? *
                 </label>
@@ -355,7 +356,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Tell us about your business, what services you book, and any Day-One add-ons you want included..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-[#070B14] focus:outline-none focus:border-[#2563EB] resize-none"
+                  className="input-metallic w-full px-3.5 py-2.5 text-sm resize-none"
                 />
               </div>
 
@@ -363,7 +364,7 @@ export function ContactPage({ onNavigatePage }: ContactPageProps) {
                 type="submit"
                 disabled={submitting}
                 data-testid="contact-submit-btn"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors"
+                className="btn-anodized w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 text-sm"
               >
                 <Send className="w-4 h-4" />
                 <span>{submitting ? 'Sending Message...' : 'Send Message to ADD'}</span>

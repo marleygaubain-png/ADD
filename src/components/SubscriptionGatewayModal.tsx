@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   CreditCard,
+  ExternalLink,
   Lock,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Tag,
   Wrench,
   X,
 } from 'lucide-react';
+import { addMonthsToDate, formatShortDate } from '../lib/contract';
 import {
   FOUNDING_CLIENT_LIMIT,
   FULL_MAINTENANCE_MONTHLY_RATE,
@@ -25,6 +28,11 @@ import {
   validateCardExpiry,
   validateCardNumberLuhn,
 } from '../lib/pricing';
+import {
+  detectEmbeddedIframe,
+  isTrustedStripeCheckoutUrl,
+  shouldUseExternalTabForStripe,
+} from '../lib/stripeHandoff';
 import type {
   AddonId,
   GatewayMode,
@@ -87,6 +95,7 @@ export function SubscriptionGatewayModal({
   const [includeMaintenance, setIncludeMaintenance] = useState<boolean>(
     initialIncludeMaintenance
   );
+  const [serverStripeAvailable, setServerStripeAvailable] = useState<boolean>(false);
   const [gatewayMode, setGatewayMode] = useState<GatewayMode>('sandbox');
   const [billingEmail, setBillingEmail] = useState(user?.email || '');
   const [businessName, setBusinessName] = useState(
@@ -112,6 +121,13 @@ export function SubscriptionGatewayModal({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [pendingStripeSession, setPendingStripeSession] = useState<{
+    checkoutUrl: string;
+    sessionId: string;
+    dueToday: number;
+  } | null>(null);
+  const [verifyingStripe, setVerifyingStripe] = useState(false);
+  const [stripeStatusHint, setStripeStatusHint] = useState<string | null>(null);
 
   useEffect(() => {
     setPlanId(initialPlanId);
@@ -130,6 +146,9 @@ export function SubscriptionGatewayModal({
         isLaunchCode: true,
       });
       setPromoError(null);
+      setSubmitError(null);
+      setPendingStripeSession(null);
+      setStripeStatusHint(null);
     }
   }, [isOpen, initialAddonIds, initialIncludeMaintenance]);
 
@@ -150,14 +169,102 @@ export function SubscriptionGatewayModal({
     fetch('/api/checkout/config')
       .then((r) => r.json())
       .then((data) => {
-        if (data?.mode === 'stripe' || data?.mode === 'sandbox') {
-          setGatewayMode(data.mode);
+        if (data?.mode === 'stripe') {
+          setServerStripeAvailable(true);
+          setGatewayMode('stripe');
+        } else {
+          setServerStripeAvailable(false);
+          setGatewayMode('sandbox');
         }
       })
       .catch(() => {
+        setServerStripeAvailable(false);
         setGatewayMode('sandbox');
       });
   }, [isOpen]);
+
+  const checkPendingStripeSession = async (sessionId: string, manual = false) => {
+    if (!sessionId) return;
+    if (manual) {
+      setVerifyingStripe(true);
+      setStripeStatusHint(null);
+    }
+    try {
+      const res = await fetch(
+        `/api/checkout/verify-session?session_id=${encodeURIComponent(sessionId)}`
+      );
+      const data = await res.json();
+      if (res.ok && data?.verified) {
+        const nowDate = new Date();
+        const contractMonthsTotal = data.planId === 'growth_plan' ? 12 : 0;
+        await onCheckoutSuccess({
+          planId: data.planId,
+          planName: data.planName,
+          setupFee: data.dueToday,
+          dueToday: data.dueToday,
+          monthlyAmount: data.monthlyAmount,
+          includeMaintenance: data.includeMaintenance !== false,
+          maintenanceStatus:
+            data.maintenanceStatus ||
+            (data.planId === 'outright_build' ? 'active' : 'included'),
+          maintenanceMonthlyAmount:
+            typeof data.maintenanceMonthlyAmount === 'number'
+              ? data.maintenanceMonthlyAmount
+              : MAINTENANCE_MONTHLY_RATE,
+          maintenancePostContractRate:
+            typeof data.maintenancePostContractRate === 'number'
+              ? data.maintenancePostContractRate
+              : POST_CONTRACT_MAINTENANCE_RATE,
+          maintenanceFirstMonthFree: Boolean(
+            data.maintenanceFirstMonthFree ?? data.planId === 'outright_build'
+          ),
+          priorityTurnaround: Boolean(data.priorityTurnaround),
+          selectedAddons: normalizeAddonIds(
+            data.selectedAddons,
+            Boolean(data.priorityTurnaround)
+          ),
+          billingEmail: data.billingEmail || billingEmail.trim(),
+          businessName: data.businessName || businessName.trim(),
+          phoneNumber: phoneNumber.trim() || undefined,
+          cardBrand: data.cardBrand || 'Stripe',
+          cardLast4: data.cardLast4 || '4242',
+          gatewayMode: 'stripe',
+          sessionRef: data.sessionRef,
+          nextBillingDate: data.nextBillingDate,
+          contractStartDate: formatShortDate(nowDate),
+          contractEndDate:
+            contractMonthsTotal > 0
+              ? formatShortDate(addMonthsToDate(nowDate, contractMonthsTotal))
+              : undefined,
+          contractMonthsTotal,
+        });
+        setPendingStripeSession(null);
+        onClose();
+        return;
+      }
+      if (manual) {
+        setStripeStatusHint(
+          'Waiting for Stripe payment confirmation — finish paying in the Stripe tab, then click Verify again.'
+        );
+      }
+    } catch {
+      if (manual) {
+        setStripeStatusHint('Could not check Stripe session status yet. Try again in a moment.');
+      }
+    } finally {
+      if (manual) {
+        setVerifyingStripe(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || !pendingStripeSession?.sessionId) return;
+    const timer = window.setInterval(() => {
+      void checkPendingStripeSession(pendingStripeSession.sessionId, false);
+    }, 2800);
+    return () => window.clearInterval(timer);
+  }, [isOpen, pendingStripeSession?.sessionId]);
 
   if (!isOpen) return null;
 
@@ -273,6 +380,7 @@ export function SubscriptionGatewayModal({
           businessName: businessName.trim(),
           phoneNumber: phoneNumber.trim(),
           promoCode: appliedPromo?.code || '',
+          forceSandbox: gatewayMode === 'sandbox',
           ...(gatewayMode === 'sandbox'
             ? {
                 cardNumber,
@@ -290,7 +398,24 @@ export function SubscriptionGatewayModal({
       }
 
       if (data.mode === 'stripe' && data.checkoutUrl) {
-        window.location.href = data.checkoutUrl;
+        if (!isTrustedStripeCheckoutUrl(data.checkoutUrl)) {
+          setSubmitError('Received an invalid Stripe Checkout URL from server.');
+          setProcessing(false);
+          return;
+        }
+        // Stripe Hosted Checkout sets X-Frame-Options: DENY / frame-ancestors 'none'.
+        // Inside any embedded preview iframe, navigating window.location directly blanks the frame.
+        if (shouldUseExternalTabForStripe(detectEmbeddedIframe())) {
+          setPendingStripeSession({
+            checkoutUrl: data.checkoutUrl,
+            sessionId: data.sessionId,
+            dueToday: typeof data.dueToday === 'number' ? data.dueToday : dueToday,
+          });
+          setStripeStatusHint(null);
+          setProcessing(false);
+          return;
+        }
+        window.location.assign(data.checkoutUrl);
         return;
       }
 
@@ -340,27 +465,27 @@ export function SubscriptionGatewayModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="gateway-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070B14]/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D1117]/85 backdrop-blur-md"
     >
-      <div className="relative w-full max-w-3xl max-h-[90vh] bg-white rounded-2xl border border-[#DCE4F0] shadow-2xl overflow-hidden flex flex-col">
+      <div className="relative w-full max-w-3xl max-h-[90vh] card-metallic-featured rounded-xl overflow-hidden flex flex-col">
         {/* Dark Obsidian header bar */}
-        <div className="shrink-0 px-6 py-4 bg-[#070B14] text-white flex items-center justify-between gap-4 border-b border-[#1E293B]">
+        <div className="shrink-0 px-6 py-4 bg-[#0D1117]/95 text-[#F4FAFF] flex items-center justify-between gap-4 border-b border-[#8E9BAE]/30">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/src/assets/images/add_gaming_logo_1797324133389.jpg"
-              alt="Aubain Design and Digital gaming emblem logo"
+              src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+              alt="Aubain Design and Digital 3D metallic shield logo"
               referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#38BDF8]/40 bg-[#070B14] shrink-0"
+              className="w-10 h-10 rounded-lg object-cover border border-[#8E9BAE]/55 bg-[#0D1117] logo-drop-glow shrink-0"
             />
             <div className="min-w-0">
               <h2
                 id="gateway-modal-title"
-                className="font-display font-extrabold text-lg sm:text-xl text-white leading-tight truncate"
+                className="font-display font-extrabold text-lg sm:text-xl text-[#F4FAFF] leading-tight truncate"
               >
-                Aubain Design <span className="text-[#38BDF8]">and Digital</span>
+                Aubain Design <span className="text-[#4FC3F7]">and Digital</span>
               </h2>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5 mt-0.5">
-                <Lock className="w-3 h-3 text-[#38BDF8]" />
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] flex items-center gap-1.5 mt-0.5">
+                <Lock className="w-3 h-3 text-[#00E5FF]" />
                 <span>Founding {FOUNDING_CLIENT_LIMIT} Clients Checkout</span>
               </p>
             </div>
@@ -369,7 +494,7 @@ export function SubscriptionGatewayModal({
             type="button"
             onClick={onClose}
             aria-label="Close checkout dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F4FAFF] hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -377,21 +502,21 @@ export function SubscriptionGatewayModal({
 
         <div className="grid grid-cols-1 md:grid-cols-12 overflow-y-auto">
           {/* Left Order Summary */}
-          <div className="md:col-span-5 p-6 bg-[#F4F7FB] border-b md:border-b-0 md:border-r border-[#DCE4F0] space-y-4">
+          <div className="md:col-span-5 p-6 bg-[#141920] border-b md:border-b-0 md:border-r border-[#8E9BAE]/25 space-y-4">
             {/* Founding Offer Callout */}
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-0.5">
-              <p className="font-bold uppercase tracking-wider text-[10px] text-amber-800 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-400/40 text-amber-100 text-xs space-y-0.5">
+              <p className="font-bold uppercase tracking-wider text-[10px] text-amber-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span>First {FOUNDING_CLIENT_LIMIT} Clients Only · Founding Pricing</span>
               </p>
-              <p className="text-[11px] text-amber-900 leading-snug">
+              <p className="text-[11px] text-amber-100/85 leading-snug">
                 These introductory build &amp; maintenance rates are strictly locked for our first{' '}
                 {FOUNDING_CLIENT_LIMIT} founding clients.
               </p>
             </div>
 
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF] mb-2">
                 Choose Plan
               </p>
               <div className="space-y-2">
@@ -409,19 +534,19 @@ export function SubscriptionGatewayModal({
                       key={id}
                       type="button"
                       onClick={() => setPlanId(id)}
-                      className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
+                      className={`w-full text-left p-3.5 rounded-lg border transition-all cursor-pointer ${
                         selected
-                          ? 'bg-white border-2 border-[#070B14] shadow-sm'
-                          : 'bg-white/70 border-[#DCE4F0] hover:border-[#94A3B8]'
+                          ? 'bg-[#232931] border-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.18)]'
+                          : 'surface-recessed hover:border-[#8E9BAE]/60'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-[#070B14]">{item.name}</span>
-                        <span className="font-mono tabular-nums text-[11px] font-bold text-[#2563EB]">
+                        <span className="text-sm font-bold text-[#F4FAFF]">{item.name}</span>
+                        <span className="font-mono tabular-nums text-[11px] font-bold text-[#4FC3F7]">
                           {priceLabel}
                         </span>
                       </div>
-                      <p className="text-xs text-[#64748B] mt-0.5">{item.billingCadence}</p>
+                      <p className="text-xs text-[#94A3B8] mt-0.5">{item.billingCadence}</p>
                     </button>
                   );
                 })}
@@ -429,17 +554,17 @@ export function SubscriptionGatewayModal({
             </div>
 
             {/* Website Maintenance Subscription Toggle (Cancel Anytime on Both Plans) */}
-            <div className="pt-3 border-t border-[#DCE4F0] space-y-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+            <div className="pt-3 border-t border-[#8E9BAE]/20 space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF] flex items-center gap-1.5">
                 <Wrench className="w-3.5 h-3.5" />
                 <span>Website Maintenance Subscription</span>
               </p>
               <label
                 htmlFor="checkout-maintenance-toggle"
-                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
                   includeMaintenance
-                    ? 'bg-emerald-50/70 border-emerald-400'
-                    : 'bg-white border-[#DCE4F0] hover:border-slate-300'
+                    ? 'bg-emerald-950/40 border-emerald-400/55'
+                    : 'surface-recessed hover:border-[#8E9BAE]/55'
                 }`}
               >
                 <input
@@ -447,20 +572,20 @@ export function SubscriptionGatewayModal({
                   type="checkbox"
                   checked={includeMaintenance}
                   onChange={(e) => setIncludeMaintenance(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] shrink-0"
+                  className="mt-0.5 h-4 w-4 rounded border-[#8E9BAE]/50 accent-[#00E5FF] shrink-0"
                 />
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#070B14]">
+                    <span className="text-xs font-bold text-[#F4FAFF]">
                       {planId === 'outright_build'
                         ? `Ongoing Maintenance ($${MAINTENANCE_MONTHLY_RATE}/mo)`
                         : `Post-Contract Maintenance ($${POST_CONTRACT_MAINTENANCE_RATE}/mo)`}
                     </span>
-                    <span className="font-mono text-[11px] font-bold text-emerald-700 shrink-0">
+                    <span className="font-mono text-[11px] font-bold text-emerald-400 shrink-0">
                       $0 Today
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#475569] leading-snug">
+                  <p className="text-[11px] text-[#94A3B8] leading-snug">
                     {planId === 'outright_build'
                       ? `Month 1 is FREE for bug fixes & launch tuning. Keep checked for $${MAINTENANCE_MONTHLY_RATE}/mo starting Month 2 (cancel anytime).`
                       : `Included FREE during your 12-month contract ($${MAINTENANCE_MONTHLY_RATE}/mo value). Continues at $${POST_CONTRACT_MAINTENANCE_RATE}/mo after Month 12 until canceled.`}
@@ -470,16 +595,16 @@ export function SubscriptionGatewayModal({
             </div>
 
             {/* Day-One Package Add-Ons Checklist */}
-            <div className="pt-3 border-t border-[#DCE4F0] space-y-2">
+            <div className="pt-3 border-t border-[#8E9BAE]/20 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
                   Day-One Launch Add-Ons
                 </p>
                 {totals.selectedAddons.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setSelectedAddons([])}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-[#070B14]"
+                    className="text-[11px] font-semibold text-[#94A3B8] hover:text-[#F4FAFF] cursor-pointer"
                   >
                     Clear
                   </button>
@@ -493,10 +618,10 @@ export function SubscriptionGatewayModal({
                     <label
                       key={addon.id}
                       htmlFor={`checkout-addon-${addon.id}`}
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                      className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
                         checked
-                          ? 'bg-blue-50/80 border-[#2563EB]'
-                          : 'bg-white border-[#DCE4F0] hover:border-slate-300'
+                          ? 'bg-[#232931] border-[#00E5FF]/70'
+                          : 'surface-recessed hover:border-[#8E9BAE]/55'
                       }`}
                     >
                       <input
@@ -504,23 +629,23 @@ export function SubscriptionGatewayModal({
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleAddon(addon.id)}
-                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] shrink-0"
+                        className="mt-0.5 h-3.5 w-3.5 rounded border-[#8E9BAE]/50 accent-[#00E5FF] shrink-0"
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#070B14] truncate">
+                          <span className="text-xs font-bold text-[#F4FAFF] truncate">
                             {addon.name}
                           </span>
-                          <span className="font-mono tabular-nums text-xs font-bold text-[#2563EB] shrink-0 inline-flex items-center gap-1.5">
+                          <span className="font-mono tabular-nums text-xs font-bold text-[#4FC3F7] shrink-0 inline-flex items-center gap-1.5">
                             {launchCodeApplied && (
-                              <span className="line-through text-slate-400 font-normal">
+                              <span className="line-through text-[#64748B] font-normal">
                                 ${addon.fullPrice}
                               </span>
                             )}
                             <span>+${launchCodeApplied ? addon.price : addon.fullPrice}</span>
                           </span>
                         </div>
-                        <p className="text-[10px] text-[#64748B] truncate">{addon.deliverable}</p>
+                        <p className="text-[10px] text-[#94A3B8] truncate">{addon.deliverable}</p>
                       </div>
                     </label>
                   );
@@ -528,14 +653,14 @@ export function SubscriptionGatewayModal({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#DCE4F0] space-y-2 text-xs">
-              <div className="flex items-center justify-between text-[#475569]">
+            <div className="pt-3 border-t border-[#8E9BAE]/20 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-[#CBD5E1]">
                 <span>
                   {plan.id === 'outright_build' ? '50% Launch Deposit' : 'One-Time Setup Fee'}
                 </span>
-                <span className="font-mono tabular-nums font-semibold text-[#070B14] inline-flex items-center gap-1.5">
+                <span className="font-mono tabular-nums font-semibold text-[#F4FAFF] inline-flex items-center gap-1.5">
                   {launchCodeApplied && (
-                    <span className="line-through text-slate-400 font-normal">
+                    <span className="line-through text-[#64748B] font-normal">
                       {formatCurrency(totals.fullBaseDueToday)}
                     </span>
                   )}
@@ -546,7 +671,7 @@ export function SubscriptionGatewayModal({
               {totals.launchSavingsDueToday > 0 && (
                 <div
                   data-testid="checkout-launch10-savings"
-                  className="flex items-center justify-between text-[#059669] font-semibold"
+                  className="flex items-center justify-between text-emerald-400 font-semibold"
                 >
                   <span>Code {LAUNCH_PROMO_CODE} ({LAUNCH_DISCOUNT_PERCENT}% OFF Today)</span>
                   <span className="font-mono tabular-nums">
@@ -556,7 +681,7 @@ export function SubscriptionGatewayModal({
               )}
 
               {discount > 0 && (
-                <div className="flex items-center justify-between text-[#059669] font-semibold">
+                <div className="flex items-center justify-between text-emerald-400 font-semibold">
                   <span>Promo ({appliedPromo?.code})</span>
                   <span className="font-mono tabular-nums">-{formatCurrency(discount)}</span>
                 </div>
@@ -565,12 +690,12 @@ export function SubscriptionGatewayModal({
               {totals.selectedAddons.map((addon) => (
                 <div
                   key={addon.id}
-                  className="flex items-center justify-between gap-2 text-[#2563EB] font-semibold"
+                  className="flex items-center justify-between gap-2 text-[#4FC3F7] font-semibold"
                 >
                   <span className="truncate">{addon.shortName}</span>
                   <span className="font-mono tabular-nums shrink-0 inline-flex items-center gap-1.5">
                     {launchCodeApplied && (
-                      <span className="line-through text-slate-400 font-normal">
+                      <span className="line-through text-[#64748B] font-normal">
                         ${addon.fullPrice}
                       </span>
                     )}
@@ -580,13 +705,13 @@ export function SubscriptionGatewayModal({
               ))}
 
               {!hasPriority && (
-                <div className="flex items-center justify-between text-[#64748B]">
+                <div className="flex items-center justify-between text-[#94A3B8]">
                   <span>Standard Build Turnaround</span>
                   <span className="font-mono">2 Weeks ($0)</span>
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-[#475569]">
+              <div className="flex items-center justify-between text-[#CBD5E1]">
                 <span>
                   {plan.id === 'outright_build'
                     ? 'Maintenance (After Free Month 1)'
@@ -594,10 +719,10 @@ export function SubscriptionGatewayModal({
                 </span>
                 <span
                   data-testid="checkout-monthly-rate"
-                  className="font-mono tabular-nums font-semibold text-[#070B14] inline-flex items-center gap-1.5"
+                  className="font-mono tabular-nums font-semibold text-[#F4FAFF] inline-flex items-center gap-1.5"
                 >
                   {launchCodeApplied && totals.fullMonthlyAmount > totals.monthlyAmount && (
-                    <span className="line-through text-slate-400 font-normal">
+                    <span className="line-through text-[#64748B] font-normal">
                       {formatCurrency(totals.fullMonthlyAmount)}/mo
                     </span>
                   )}
@@ -605,21 +730,21 @@ export function SubscriptionGatewayModal({
                 </span>
               </div>
 
-              <p className="text-[11px] text-[#059669] font-medium leading-snug">
+              <p className="text-[11px] text-emerald-400 font-medium leading-snug">
                 {totals.maintenanceSummary}
               </p>
 
-              <div className="pt-3 border-t border-[#DCE4F0] flex items-baseline justify-between">
-                <span className="text-sm font-bold text-[#070B14]">Due Today</span>
+              <div className="pt-3 border-t border-[#8E9BAE]/25 flex items-baseline justify-between">
+                <span className="text-sm font-bold text-[#F4FAFF]">Due Today</span>
                 <div className="text-right">
                   {launchCodeApplied && totals.fullDueToday > dueToday && (
-                    <span className="block text-xs font-mono line-through text-slate-400">
+                    <span className="block text-xs font-mono line-through text-[#64748B]">
                       {formatCurrency(totals.fullDueToday)}
                     </span>
                   )}
                   <span
                     data-testid="checkout-due-today"
-                    className="font-display font-bold text-2xl font-mono tabular-nums text-[#2563EB]"
+                    className="font-display font-bold text-2xl font-mono tabular-nums text-[#00E5FF]"
                   >
                     {formatCurrency(dueToday)}
                   </span>
@@ -627,8 +752,8 @@ export function SubscriptionGatewayModal({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#DCE4F0] space-y-2">
-              <label htmlFor="promo-code-input" className="block text-xs font-semibold text-[#475569]">
+            <div className="pt-3 border-t border-[#8E9BAE]/20 space-y-2">
+              <label htmlFor="promo-code-input" className="block text-xs font-semibold text-[#CBD5E1]">
                 Launch Sale Promo Code (Use {LAUNCH_PROMO_CODE} for {LAUNCH_DISCOUNT_PERCENT}% OFF)
               </label>
               <div className="flex gap-2">
@@ -638,20 +763,20 @@ export function SubscriptionGatewayModal({
                   value={promoInput}
                   onChange={(e) => setPromoInput(e.target.value)}
                   placeholder={LAUNCH_PROMO_CODE}
-                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-white border border-[#CBD5E1] text-xs font-mono text-[#070B14] uppercase focus:outline-none focus:border-[#2563EB]"
+                  className="flex-1 min-w-0 px-3 py-2 input-metallic text-xs font-mono uppercase"
                 />
                 <button
                   type="button"
                   onClick={handleApplyPromo}
-                  className="px-3 py-2 rounded-lg bg-[#070B14] hover:bg-[#0F172A] text-xs font-semibold text-white inline-flex items-center gap-1 shrink-0 transition-colors"
+                  className="px-3 py-2 btn-steel text-xs inline-flex items-center gap-1 shrink-0"
                 >
-                  <Tag className="w-3.5 h-3.5" />
+                  <Tag className="w-3.5 h-3.5 text-[#00E5FF]" />
                   <span>Apply</span>
                 </button>
               </div>
-              {promoError && <p className="text-xs text-red-600">{promoError}</p>}
+              {promoError && <p className="text-xs text-red-400">{promoError}</p>}
               {appliedPromo && (
-                <div className="flex items-center justify-between gap-2 text-xs text-[#059669] font-medium">
+                <div className="flex items-center justify-between gap-2 text-xs text-emerald-400 font-medium">
                   <span className="inline-flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>
@@ -662,14 +787,14 @@ export function SubscriptionGatewayModal({
                     type="button"
                     data-testid="checkout-remove-promo"
                     onClick={handleRemovePromo}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-red-600 underline shrink-0"
+                    className="text-[11px] font-semibold text-[#94A3B8] hover:text-red-400 underline shrink-0 cursor-pointer"
                   >
                     Remove
                   </button>
                 </div>
               )}
               {!launchCodeApplied && (
-                <p className="text-[11px] text-amber-700 font-medium">
+                <p className="text-[11px] text-amber-300 font-medium">
                   Showing full regular plan rates (maintenance stays flat ${MAINTENANCE_MONTHLY_RATE}/mo).
                   Enter <strong className="font-mono">{LAUNCH_PROMO_CODE}</strong> to restore{' '}
                   {LAUNCH_DISCOUNT_PERCENT}% OFF!
@@ -679,18 +804,65 @@ export function SubscriptionGatewayModal({
           </div>
 
           {/* Right Payment Form */}
-          <form onSubmit={handleSubmit} noValidate className="md:col-span-7 p-6 bg-white space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="md:col-span-7 p-6 bg-[#1C222B] space-y-4">
+            {serverStripeAvailable && (
+              <div
+                role="tablist"
+                aria-label="Payment Method"
+                className="grid grid-cols-2 gap-2 p-1 rounded-xl surface-recessed"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="gateway-method-stripe"
+                  aria-selected={gatewayMode === 'stripe'}
+                  onClick={() => {
+                    setGatewayMode('stripe');
+                    setPendingStripeSession(null);
+                    setSubmitError(null);
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    gatewayMode === 'stripe'
+                      ? 'btn-anodized text-[#F4FAFF]'
+                      : 'text-[#94A3B8] hover:text-[#F4FAFF]'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 text-[#00E5FF]" />
+                  <span>Pay with Stripe</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="gateway-method-card"
+                  aria-selected={gatewayMode === 'sandbox'}
+                  onClick={() => {
+                    setGatewayMode('sandbox');
+                    setPendingStripeSession(null);
+                    setSubmitError(null);
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    gatewayMode === 'sandbox'
+                      ? 'btn-anodized text-[#F4FAFF]'
+                      : 'text-[#94A3B8] hover:text-[#F4FAFF]'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-[#00E5FF]" />
+                  <span>Direct Card Entry</span>
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-[#64748B]">
+              <p className="text-xs font-medium text-[#94A3B8]">
                 {gatewayMode === 'stripe'
-                  ? 'Live Stripe Checkout Enabled'
-                  : 'Test Payment Gateway · Server-Verified Sandbox'}
+                  ? 'Live Stripe Hosted Checkout'
+                  : 'Direct Card Checkout · Instant In-App Verification'}
               </p>
               {gatewayMode === 'sandbox' && (
                 <button
                   type="button"
                   onClick={handleFillTestCard}
-                  className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] whitespace-nowrap"
+                  className="text-xs font-bold text-[#00E5FF] hover:text-[#80D8FF] whitespace-nowrap cursor-pointer"
                 >
                   Fill Test Card
                 </button>
@@ -700,157 +872,239 @@ export function SubscriptionGatewayModal({
             {submitError && (
               <div
                 role="alert"
-                className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs"
+                className="p-3 rounded-lg bg-red-950/60 border border-red-400/45 text-red-200 text-xs"
               >
                 {submitError}
               </div>
             )}
 
-            <div>
-              <label
-                htmlFor="checkout-business-name"
-                className="block text-xs font-semibold text-[#070B14] mb-1.5"
+            {pendingStripeSession ? (
+              <div
+                data-testid="stripe-external-tab-panel"
+                className="p-5 rounded-xl card-metallic-featured space-y-4"
               >
-                Business Name *
-              </label>
-              <input
-                id="checkout-business-name"
-                type="text"
-                required
-                value={businessName}
-                onChange={(e) => setBusinessName(e.target.value)}
-                placeholder="e.g., Lumiere MedSpa or Skip The Shop L.L.C."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
-              />
-            </div>
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#80D8FF] text-[11px] font-extrabold uppercase tracking-wider">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Stripe Checkout Session Ready</span>
+                  </div>
+                  <h3 className="font-display font-extrabold text-base text-[#F4FAFF]">
+                    Complete Your {formatCurrency(pendingStripeSession.dueToday)} Payment on Stripe
+                  </h3>
+                  <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                    For security, Stripe Hosted Checkout opens in its own full browser tab rather
+                    than inside an embedded frame. Click below to pay on Stripe — this window
+                    automatically detects your payment the moment you finish.
+                  </p>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label
-                  htmlFor="checkout-billing-email"
-                  className="block text-xs font-semibold text-[#070B14] mb-1.5"
+                <a
+                  href={pendingStripeSession.checkoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="open-stripe-checkout-tab-btn"
+                  className="w-full py-3.5 px-5 btn-anodized text-sm flex items-center justify-center gap-2"
                 >
-                  Billing Email *
-                </label>
-                <input
-                  id="checkout-billing-email"
-                  type="email"
-                  required
-                  value={billingEmail}
-                  onChange={(e) => setBillingEmail(e.target.value)}
-                  placeholder="owner@yourbusiness.com"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
+                  <Lock className="w-4 h-4" />
+                  <span>
+                    Open Stripe Checkout ({formatCurrency(pendingStripeSession.dueToday)})
+                  </span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
 
-              <div>
-                <label
-                  htmlFor="checkout-signup-phone"
-                  className="block text-xs font-semibold text-[#070B14] mb-1.5"
-                >
-                  Sign-Up Phone (For Rewards Code)
-                </label>
-                <input
-                  id="checkout-signup-phone"
-                  type="tel"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="(801) 555-1900"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-            </div>
-            <p className="text-[11px] text-[#64748B] -mt-2">
-              Your personal referral code uses your First &amp; Last initials + the last 4 digits of
-              your sign-up number (e.g., <span className="font-mono font-bold text-[#070B14]">MA1900</span>).
-            </p>
+                {stripeStatusHint && (
+                  <p className="text-xs text-amber-200 bg-amber-950/50 border border-amber-400/40 rounded-lg px-3.5 py-2.5">
+                    {stripeStatusHint}
+                  </p>
+                )}
 
-            {gatewayMode === 'sandbox' && (
-              <div className="space-y-3.5 pt-2 border-t border-[#DCE4F0]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid="verify-stripe-session-btn"
+                    disabled={verifyingStripe}
+                    onClick={() =>
+                      void checkPendingStripeSession(pendingStripeSession.sessionId, true)
+                    }
+                    className="px-3.5 py-2 btn-steel text-xs inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-[#00E5FF] ${
+                        verifyingStripe ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {verifyingStripe
+                        ? 'Checking Stripe...'
+                        : 'I Completed Payment — Verify Now'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cancel-stripe-handoff-btn"
+                    onClick={() => {
+                      setPendingStripeSession(null);
+                      setStripeStatusHint(null);
+                    }}
+                    className="px-3 py-2 text-xs font-semibold text-[#94A3B8] hover:text-[#F4FAFF] cursor-pointer"
+                  >
+                    Edit Details or Use Card Here
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
                 <div>
                   <label
-                    htmlFor="checkout-card-number"
-                    className="block text-xs font-semibold text-[#070B14] mb-1.5"
+                    htmlFor="checkout-business-name"
+                    className="block text-xs font-semibold text-[#CBD5E1] mb-1.5"
                   >
-                    Card Number *
+                    Business Name *
                   </label>
-                  <div className="relative">
-                    <input
-                      id="checkout-card-number"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="cc-number"
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(formatCardInput(e.target.value))}
-                      placeholder="4242 4242 4242 4242"
-                      className="w-full pl-3.5 pr-20 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] font-mono text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
-                    />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-mono text-[#64748B] inline-flex items-center gap-1">
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>{cardNumber ? detectCardBrand(cardNumber) : 'Card'}</span>
-                    </span>
-                  </div>
+                  <input
+                    id="checkout-business-name"
+                    type="text"
+                    required
+                    value={businessName}
+                    onChange={(e) => setBusinessName(e.target.value)}
+                    placeholder="e.g., Lumiere MedSpa or Skip The Shop L.L.C."
+                    className="w-full px-3.5 py-2.5 input-metallic text-sm"
+                  />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label
-                      htmlFor="checkout-card-expiry"
-                      className="block text-xs font-semibold text-[#070B14] mb-1.5"
+                      htmlFor="checkout-billing-email"
+                      className="block text-xs font-semibold text-[#CBD5E1] mb-1.5"
                     >
-                      Expiration (MM/YY) *
+                      Billing Email *
                     </label>
                     <input
-                      id="checkout-card-expiry"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="cc-exp"
-                      value={cardExpiry}
-                      onChange={(e) => setCardExpiry(formatExpiryInput(e.target.value))}
-                      placeholder="12/29"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] font-mono text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                      id="checkout-billing-email"
+                      type="email"
+                      required
+                      value={billingEmail}
+                      onChange={(e) => setBillingEmail(e.target.value)}
+                      placeholder="owner@yourbusiness.com"
+                      className="w-full px-3.5 py-2.5 input-metallic text-sm"
                     />
                   </div>
+
                   <div>
                     <label
-                      htmlFor="checkout-card-cvc"
-                      className="block text-xs font-semibold text-[#070B14] mb-1.5"
+                      htmlFor="checkout-signup-phone"
+                      className="block text-xs font-semibold text-[#CBD5E1] mb-1.5"
                     >
-                      CVC *
+                      Sign-Up Phone (For Rewards Code)
                     </label>
                     <input
-                      id="checkout-card-cvc"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="cc-csc"
-                      maxLength={4}
-                      value={cardCvc}
-                      onChange={(e) => setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="424"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F7FB] border border-[#CBD5E1] text-[#070B14] font-mono text-sm focus:bg-white focus:outline-none focus:border-[#2563EB]"
+                      id="checkout-signup-phone"
+                      type="tel"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="(801) 555-1900"
+                      className="w-full px-3.5 py-2.5 input-metallic text-sm"
                     />
                   </div>
                 </div>
-              </div>
+                <p className="text-[11px] text-[#94A3B8] -mt-2">
+                  Your personal referral code uses your First &amp; Last initials + the last 4 digits of
+                  your sign-up number (e.g.,{' '}
+                  <span className="font-mono font-bold text-[#00E5FF]">MA1900</span>).
+                </p>
+
+                {gatewayMode === 'sandbox' && (
+                  <div className="space-y-3.5 pt-2 border-t border-[#8E9BAE]/20">
+                    <div>
+                      <label
+                        htmlFor="checkout-card-number"
+                        className="block text-xs font-semibold text-[#CBD5E1] mb-1.5"
+                      >
+                        Card Number *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="checkout-card-number"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="cc-number"
+                          value={cardNumber}
+                          onChange={(e) => setCardNumber(formatCardInput(e.target.value))}
+                          placeholder="4242 4242 4242 4242"
+                          className="w-full pl-3.5 pr-20 py-2.5 input-metallic font-mono text-sm"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-mono text-[#94A3B8] inline-flex items-center gap-1">
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>{cardNumber ? detectCardBrand(cardNumber) : 'Card'}</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <div>
+                        <label
+                          htmlFor="checkout-card-expiry"
+                          className="block text-xs font-semibold text-[#CBD5E1] mb-1.5"
+                        >
+                          Expiration (MM/YY) *
+                        </label>
+                        <input
+                          id="checkout-card-expiry"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="cc-exp"
+                          value={cardExpiry}
+                          onChange={(e) => setCardExpiry(formatExpiryInput(e.target.value))}
+                          placeholder="12/29"
+                          className="w-full px-3.5 py-2.5 input-metallic font-mono text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="checkout-card-cvc"
+                          className="block text-xs font-semibold text-[#CBD5E1] mb-1.5"
+                        >
+                          CVC *
+                        </label>
+                        <input
+                          id="checkout-card-cvc"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="cc-csc"
+                          maxLength={4}
+                          value={cardCvc}
+                          onChange={(e) =>
+                            setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))
+                          }
+                          placeholder="424"
+                          className="w-full px-3.5 py-2.5 input-metallic font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  data-testid="gateway-submit-btn"
+                  disabled={processing}
+                  className="w-full py-3.5 px-5 btn-anodized text-sm flex items-center justify-center gap-2 mt-2"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>
+                    {processing
+                      ? 'Preparing Secure Checkout...'
+                      : gatewayMode === 'stripe'
+                      ? `Pay with Stripe (${formatCurrency(dueToday)})`
+                      : `Pay ${formatCurrency(dueToday)} & Activate`}
+                  </span>
+                </button>
+              </>
             )}
 
-            <button
-              type="submit"
-              disabled={processing}
-              className="w-full py-3.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 mt-2 shadow-sm"
-            >
-              <Lock className="w-4 h-4" />
-              <span>
-                {processing
-                  ? 'Authorizing Subscription...'
-                  : gatewayMode === 'stripe'
-                  ? `Continue to Stripe (${formatCurrency(dueToday)})`
-                  : `Pay ${formatCurrency(dueToday)} & Activate Subscription`}
-              </span>
-            </button>
-
-            <div className="flex items-start gap-2 text-[11px] text-[#64748B] pt-1">
-              <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 text-[11px] text-[#94A3B8] pt-1">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <span>
                 Server-authoritative pricing verified via Express checkout API. Card numbers are
                 never stored in the database; only brand and last 4 digits appear on receipts.

@@ -777,18 +777,18 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
   if (!token) {
     return (
       <div className="min-h-screen bg-[#070B14] text-white flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-3xl bg-slate-950 border border-slate-800 shadow-2xl overflow-hidden">
-          <div className="p-7 border-b border-slate-800 flex items-center justify-between">
+        <div className="w-full max-w-md card-metallic-featured rounded-xl overflow-hidden">
+          <div className="p-7 bg-[#0D1117]/90 border-b border-[#8E9BAE]/30 flex items-center justify-between">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <p className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
                   Aubain Design and Digital
                 </p>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#141920] border border-[#8E9BAE]/35 text-[#CBD5E1]">
                   /#owner
                 </span>
               </div>
-              <h1 className="text-xl font-extrabold">
+              <h1 className="text-xl font-extrabold text-[#F4FAFF]">
                 {statusLoading
                   ? 'Checking Owner Portal...'
                   : configured
@@ -797,9 +797,10 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
               </h1>
             </div>
             <img
-              src="/assets/add-gaming-logo.png"
-              alt="Aubain Design and Digital 3D logo"
-              className="w-11 h-11 rounded-xl bg-slate-900 p-1 border border-slate-800 object-contain"
+              src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+              alt="Aubain Design and Digital 3D metallic shield logo"
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-lg bg-[#0D1117] border border-[#8E9BAE]/55 object-cover logo-drop-glow shrink-0"
             />
           </div>
 
@@ -952,17 +953,18 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
   return (
     <div className="min-h-screen bg-[#F4F7FB] text-[#070B14] flex">
       {/* Left Sidebar */}
-      <aside className="w-64 shrink-0 bg-[#070B14] text-white flex flex-col justify-between border-r border-slate-800">
+      <aside className="w-64 shrink-0 bg-[#0D1117] text-[#F4FAFF] flex flex-col justify-between border-r border-[#8E9BAE]/30">
         <div className="p-5 space-y-6">
           <div className="flex items-center gap-3">
             <img
-              src="/assets/add-gaming-logo.png"
-              alt="Aubain Design and Digital"
-              className="w-9 h-9 rounded-xl bg-slate-900 p-1 border border-slate-800 object-contain"
+              src="/assets/aistudio/add_gaming_logo_1797324133389_183ddefb.jpg"
+              alt="Aubain Design and Digital 3D metallic shield logo"
+              referrerPolicy="no-referrer"
+              className="w-10 h-10 rounded-lg bg-[#0D1117] border border-[#8E9BAE]/55 object-cover logo-drop-glow shrink-0"
             />
             <div>
-              <p className="text-sm font-extrabold leading-tight">Aubain Design &amp; Digital</p>
-              <p className="text-[10px] font-mono tracking-wider text-sky-400 uppercase">
+              <p className="text-sm font-extrabold leading-tight text-[#F4FAFF]">Aubain Design &amp; Digital</p>
+              <p className="text-[10px] font-mono tracking-wider text-[#00E5FF] uppercase">
                 OWNER PORTAL
               </p>
             </div>
