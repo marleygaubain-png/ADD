@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   INTRO_SESSION_STORAGE_KEY,
   INTRO_VIDEO_SRC,
+  createInitialIntroAudioState,
   isHomepageHash,
   isIntroBypassRoute,
   markIntroSeen,
+  resolveAutoplayErrorAudioState,
   shouldShowIntroOnLoad,
+  toggleIntroAudioState,
   type StorageReader,
   type StorageWriter,
 } from './introSession';
@@ -25,6 +28,31 @@ function createMemoryStorage(): StorageReader & StorageWriter {
 
 test('intro fallback video source points to the local generated video asset', () => {
   assert.equal(INTRO_VIDEO_SRC, '/assets/aistudio/gemini_generated_video_a719bb44_85e7ee15.mp4');
+});
+
+test('intro audio defaults to ON (unmuted) and supports muting, unmuting, and browser policy fallback', () => {
+  const initial = createInitialIntroAudioState();
+  assert.deepEqual(initial, { isMuted: false, audioBlockedByBrowser: false });
+
+  // Clicking Mute turns audio off
+  const mutedByUser = toggleIntroAudioState(initial);
+  assert.deepEqual(mutedByUser, { isMuted: true, audioBlockedByBrowser: false });
+
+  // Clicking Unmute turns audio back on
+  const unmutedByUser = toggleIntroAudioState(mutedByUser);
+  assert.deepEqual(unmutedByUser, { isMuted: false, audioBlockedByBrowser: false });
+
+  // AbortError keeps audio ON
+  const afterAbort = resolveAutoplayErrorAudioState(initial, 'AbortError');
+  assert.deepEqual(afterAbort, { isMuted: false, audioBlockedByBrowser: false });
+
+  // Strict browser NotAllowedError falls back to muted with unlock flag, and single toggle restores audio
+  const blocked = resolveAutoplayErrorAudioState(initial, 'NotAllowedError');
+  assert.deepEqual(blocked, { isMuted: true, audioBlockedByBrowser: true });
+  assert.deepEqual(toggleIntroAudioState(blocked), {
+    isMuted: false,
+    audioBlockedByBrowser: false,
+  });
 });
 
 test('isHomepageHash matches only root homepage hashes and excludes subpages', () => {

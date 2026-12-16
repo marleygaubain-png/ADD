@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SkipForward, Volume2, VolumeX, Play } from 'lucide-react';
 import introVideoAssetUrl from '../assets/add-intro.mp4';
-import { INTRO_VIDEO_SRC } from '../lib/introSession';
+import {
+  INTRO_VIDEO_SRC,
+  createInitialIntroAudioState,
+  resolveAutoplayErrorAudioState,
+  toggleIntroAudioState,
+  type IntroAudioState,
+} from '../lib/introSession';
 
 interface IntroVideoOverlayProps {
   onShown?: () => void;
@@ -15,12 +21,28 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const completedRef = useRef(false);
   const hasStartedRef = useRef(false);
+  const playAttemptInFlightRef = useRef(false);
+  const userToggledAudioRef = useRef(false);
+  const browserBlockedUnmutedRef = useRef(false);
   const exitTimerRef = useRef<number | null>(null);
 
   const [isExiting, setIsExiting] = useState(false);
-  const [isMuted, setIsMuted] = useState(true);
+  const [audioState, setAudioState] = useState<IntroAudioState>(createInitialIntroAudioState);
   const [progress, setProgress] = useState(0);
   const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
+
+  const { isMuted, audioBlockedByBrowser } = audioState;
+
+  const applyVideoMuteProperty = useCallback((video: HTMLVideoElement, muted: boolean) => {
+    video.defaultMuted = muted;
+    video.muted = muted;
+    if (muted) {
+      video.setAttribute('muted', '');
+    } else {
+      video.removeAttribute('muted');
+      video.volume = 1;
+    }
+  }, []);
 
   const beginExit = useCallback(() => {
     if (completedRef.current) return;
@@ -31,27 +53,78 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
     }, FADE_DURATION_MS);
   }, [onComplete]);
 
-  const attemptAutoplay = useCallback(() => {
+  const attemptInitialPlayback = useCallback(() => {
     const video = videoRef.current;
-    if (!video || completedRef.current) return;
+    if (!video || completedRef.current || playAttemptInFlightRef.current) return;
     if (!video.paused && video.currentTime > 0) return;
 
-    video.defaultMuted = true;
-    video.muted = true;
     video.playsInline = true;
-    video.setAttribute('muted', '');
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', '');
 
+    // Start with audio ON by default unless user manually muted or browser already blocked unmuted autoplay
+    const targetMuted = userToggledAudioRef.current
+      ? isMuted
+      : browserBlockedUnmutedRef.current
+      ? true
+      : false;
+    applyVideoMuteProperty(video, targetMuted);
+
+    playAttemptInFlightRef.current = true;
     const playPromise = video.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        if (!hasStartedRef.current && !completedRef.current) {
-          setNeedsTapToPlay(true);
-        }
-      });
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          playAttemptInFlightRef.current = false;
+          hasStartedRef.current = true;
+          setNeedsTapToPlay(false);
+        })
+        .catch((err: unknown) => {
+          const errName = err instanceof Error ? err.name : undefined;
+          if (errName === 'AbortError' || completedRef.current) {
+            playAttemptInFlightRef.current = false;
+            return;
+          }
+
+          // If a strict browser blocks unmuted autoplay before first interaction,
+          // start the visual intro smoothly and unlock audio on the user's first tap/click.
+          if (!targetMuted && !userToggledAudioRef.current) {
+            browserBlockedUnmutedRef.current = true;
+            const fallback = resolveAutoplayErrorAudioState(
+              { isMuted: false, audioBlockedByBrowser: false },
+              errName
+            );
+            setAudioState(fallback);
+            applyVideoMuteProperty(video, true);
+            video
+              .play()
+              .then(() => {
+                playAttemptInFlightRef.current = false;
+                hasStartedRef.current = true;
+                setNeedsTapToPlay(false);
+              })
+              .catch((mutedErr: unknown) => {
+                playAttemptInFlightRef.current = false;
+                const mutedErrName = mutedErr instanceof Error ? mutedErr.name : undefined;
+                if (
+                  mutedErrName !== 'AbortError' &&
+                  !hasStartedRef.current &&
+                  !completedRef.current
+                ) {
+                  setNeedsTapToPlay(true);
+                }
+              });
+          } else {
+            playAttemptInFlightRef.current = false;
+            if (!hasStartedRef.current && !completedRef.current) {
+              setNeedsTapToPlay(true);
+            }
+          }
+        });
+    } else {
+      playAttemptInFlightRef.current = false;
     }
-  }, []);
+  }, [applyVideoMuteProperty, isMuted]);
 
   // Mark session as started and lock background scroll while intro is active
   useEffect(() => {
@@ -80,17 +153,40 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
     };
   }, [beginExit, onShown]);
 
-  // Synchronously set muted/playsinline DOM attributes before first browser paint for Safari & mobile reliability
+  // Attempt immediate unmuted playback on mount
   useLayoutEffect(() => {
-    attemptAutoplay();
-  }, [attemptAutoplay]);
+    attemptInitialPlayback();
+  }, [attemptInitialPlayback]);
+
+  // Keep DOM video.muted strictly synced with React state
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    applyVideoMuteProperty(video, isMuted);
+  }, [applyVideoMuteProperty, isMuted]);
+
+  // If the browser initially blocked unmuted audio on a cold tab, immediately restore audio
+  // on any tap/click/keypress outside the control buttons
+  const handleStageInteraction = useCallback(() => {
+    if (!audioBlockedByBrowser) return;
+    const video = videoRef.current;
+    userToggledAudioRef.current = true;
+    setAudioState({ isMuted: false, audioBlockedByBrowser: false });
+    if (video) {
+      applyVideoMuteProperty(video, false);
+      if (video.paused) {
+        video.play().catch(() => {});
+      }
+    }
+  }, [applyVideoMuteProperty, audioBlockedByBrowser]);
 
   const handleToggleMute = () => {
     const video = videoRef.current;
-    const nextMuted = !isMuted;
-    setIsMuted(nextMuted);
+    userToggledAudioRef.current = true;
+    const next = toggleIntroAudioState(audioState);
+    setAudioState(next);
     if (video) {
-      video.muted = nextMuted;
+      applyVideoMuteProperty(video, next.isMuted);
       if (video.paused) {
         video.play().catch(() => {});
       }
@@ -104,10 +200,13 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
       return;
     }
     setNeedsTapToPlay(false);
-    video.muted = isMuted;
+    // Manual click counts as a user gesture, so play with audio ON by default unless user muted it
+    const shouldMute = userToggledAudioRef.current ? isMuted : false;
+    setAudioState({ isMuted: shouldMute, audioBlockedByBrowser: false });
+    applyVideoMuteProperty(video, shouldMute);
     video.play().catch(() => {
-      video.muted = true;
-      setIsMuted(true);
+      applyVideoMuteProperty(video, true);
+      setAudioState({ isMuted: true, audioBlockedByBrowser: true });
       video.play().catch(() => {
         beginExit();
       });
@@ -128,6 +227,7 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
       aria-label="Aubain Design and Digital intro video"
       data-testid="intro-video-overlay"
       data-exiting={isExiting ? 'true' : 'false'}
+      data-audio-muted={isMuted ? 'true' : 'false'}
       className={`fixed inset-0 z-[100] bg-[#0D1117] flex items-center justify-center overflow-hidden transition-all duration-700 ease-out ${
         isExiting ? 'opacity-0 scale-[1.02] pointer-events-none' : 'opacity-100 scale-100'
       }`}
@@ -139,7 +239,12 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
       />
 
       {/* Video Stage */}
-      <div className="relative h-full w-full flex items-center justify-center">
+      <div
+        onClick={handleStageInteraction}
+        className={`relative h-full w-full flex items-center justify-center ${
+          audioBlockedByBrowser ? 'cursor-pointer' : ''
+        }`}
+      >
         <div className="relative h-full w-full sm:w-auto sm:max-w-[92vw] flex items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
@@ -150,12 +255,7 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
             preload="auto"
             onLoadedData={() => {
               if (!hasStartedRef.current) {
-                attemptAutoplay();
-              }
-            }}
-            onCanPlay={() => {
-              if (!hasStartedRef.current) {
-                attemptAutoplay();
+                attemptInitialPlayback();
               }
             }}
             onPlaying={() => {
@@ -190,7 +290,7 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
         </div>
       </div>
 
-      {/* Fallback Play Button if a strict browser blocks even muted autoplay */}
+      {/* Fallback Play Button if a strict browser blocks video playback entirely */}
       {needsTapToPlay && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0D1117]/55 backdrop-blur-xs">
           <button
@@ -199,29 +299,32 @@ export function IntroVideoOverlay({ onShown, onComplete }: IntroVideoOverlayProp
             className="btn-anodized px-6 py-3.5 text-sm sm:text-base flex items-center gap-2.5"
           >
             <Play className="w-5 h-5 fill-current" />
-            Play Intro
+            Play Intro with Sound
           </button>
         </div>
       )}
 
-      {/* Subtle Embossed Metallic Controls */}
+      {/* Embossed Metallic Audio Mute/Unmute & Skip Controls */}
       <div className="absolute bottom-6 right-5 sm:bottom-8 sm:right-8 z-30 flex items-center gap-2.5">
         <button
           type="button"
           onClick={handleToggleMute}
           data-testid="intro-mute-btn"
+          aria-pressed={isMuted}
           aria-label={isMuted ? 'Unmute intro video' : 'Mute intro video'}
-          className="btn-steel px-3 py-2 text-xs font-semibold text-[#F4FAFF] flex items-center gap-1.5 backdrop-blur-md"
+          className={`${
+            audioBlockedByBrowser ? 'btn-anodized' : 'btn-steel'
+          } px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-[#F4FAFF] flex items-center gap-1.5 backdrop-blur-md`}
         >
           {isMuted ? (
             <>
-              <VolumeX className="w-4 h-4 text-[#94A3B8]" />
-              <span className="hidden sm:inline">Sound Off</span>
+              <VolumeX className="w-4 h-4 text-[#F4FAFF]" />
+              <span>{audioBlockedByBrowser ? 'Enable Sound' : 'Unmute'}</span>
             </>
           ) : (
             <>
               <Volume2 className="w-4 h-4 text-[#00E5FF]" />
-              <span className="hidden sm:inline">Sound On</span>
+              <span>Mute</span>
             </>
           )}
         </button>

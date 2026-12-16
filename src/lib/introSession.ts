@@ -7,6 +7,48 @@ export type StorageReader = Pick<Storage, 'getItem'>;
 export type StorageWriter = Pick<Storage, 'setItem'>;
 export type NavigationKind = 'navigate' | 'reload' | 'back_forward' | 'prerender' | string;
 
+export interface IntroAudioState {
+  isMuted: boolean;
+  audioBlockedByBrowser: boolean;
+}
+
+/**
+ * Audio is ON (unmuted) by default when the intro video starts.
+ */
+export function createInitialIntroAudioState(): IntroAudioState {
+  return {
+    isMuted: false,
+    audioBlockedByBrowser: false,
+  };
+}
+
+/**
+ * Toggles mute/unmute when the user clicks the audio control button.
+ */
+export function toggleIntroAudioState(current: IntroAudioState): IntroAudioState {
+  return {
+    isMuted: !current.isMuted,
+    audioBlockedByBrowser: false,
+  };
+}
+
+/**
+ * Computes fallback audio state if a browser rejects unmuted autoplay (NotAllowedError).
+ * Ignores benign AbortError rejections so audio stays unmuted.
+ */
+export function resolveAutoplayErrorAudioState(
+  current: IntroAudioState,
+  errorName?: string
+): IntroAudioState {
+  if (errorName === 'AbortError') {
+    return current;
+  }
+  return {
+    isMuted: true,
+    audioBlockedByBrowser: true,
+  };
+}
+
 /**
  * Returns true only when the URL hash targets the public homepage
  * (empty hash, "#", "#/", or "#home").
