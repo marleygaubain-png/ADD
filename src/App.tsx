@@ -26,6 +26,7 @@ import { OwnerPortal } from './components/OwnerPortal';
 import { ProposalSignView } from './components/ProposalSignView';
 import { AuthModal } from './components/AuthModal';
 import { ChatAssistant } from './components/ChatAssistant';
+import { IntroVideoOverlay } from './components/IntroVideoOverlay';
 import {
   SubscriptionGatewayModal,
   type CheckoutCompletionPayload,
@@ -49,6 +50,11 @@ import {
   parseMarketingPageFromHash,
   parseProposalTokenFromHash,
 } from './lib/portalRoute';
+import {
+  detectNavigationType,
+  markIntroSeen,
+  shouldShowIntroOnLoad,
+} from './lib/introSession';
 import type {
   AddonId,
   AgencyClient,
@@ -106,6 +112,28 @@ export default function App() {
   const [gatewayPlanId, setGatewayPlanId] = useState<PlanId>('growth_plan');
   const [gatewayInitialAddons, setGatewayInitialAddons] = useState<AddonId[]>([]);
   const [gatewayInitialMaintenance, setGatewayInitialMaintenance] = useState<boolean>(true);
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return shouldShowIntroOnLoad(
+      window.sessionStorage,
+      window.location.hash,
+      window.location.search,
+      detectNavigationType()
+    );
+  });
+
+  const handleIntroShown = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      markIntroSeen(window.sessionStorage);
+    }
+  }, []);
+
+  const handleIntroComplete = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      markIntroSeen(window.sessionStorage);
+    }
+    setShowIntro(false);
+  }, []);
 
   // Private Owner Portal session stored strictly in React memory (never localStorage/sessionStorage)
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
@@ -1054,6 +1082,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0D1117] text-[#F4FAFF]">
+      {showIntro && (
+        <IntroVideoOverlay
+          onShown={handleIntroShown}
+          onComplete={handleIntroComplete}
+        />
+      )}
       {stripeReturnNotice && (
         <div
           role="status"
