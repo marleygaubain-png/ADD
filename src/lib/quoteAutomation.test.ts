@@ -44,7 +44,7 @@ test('estimateInquiryQuote calculates flat $50/mo maintenance and add-on totals 
   assert.equal(outrightEst.maintenanceMonthlyRate, 50);
 });
 
-test('buildTwelveMonthContractTerms embeds non-refundable $150 down, autopay, full-balance cancellation, and $50/yr domain + API billing terms', () => {
+test('buildTwelveMonthContractTerms and buildOutrightContractTerms apply non-refundable rule strictly to $150 setup fee and optional Priority Express', () => {
   const terms = buildTwelveMonthContractTerms({
     businessName: 'Canyon Mobile Detailing',
     clientName: 'Jordan Vance',
@@ -56,8 +56,8 @@ test('buildTwelveMonthContractTerms embeds non-refundable $150 down, autopay, fu
     scopeSummary: 'Mobile detailing quotes + 2-hr booking blocks',
   });
   assert.match(terms, /Canyon Mobile Detailing/);
-  assert.match(terms, /NON-REFUNDABLE/);
-  assert.match(terms, /REQUIRED AUTOPAY/);
+  assert.match(terms, /ONLY the initial \$150\.00 setup fee \(and Priority Express turnaround, if selected\) is NON-REFUNDABLE/);
+  assert.match(terms, /REQUIRED AUTOPAY \(SQUARE\)/);
   assert.match(terms, /FULL remaining contract balance/);
   assert.match(terms, /not to exceed \$50\.00\/year/);
   assert.match(terms, /domain renewals and any required third-party API billing/i);
@@ -70,8 +70,18 @@ test('buildTwelveMonthContractTerms embeds non-refundable $150 down, autopay, fu
     startDate: 'Dec 15, 2026',
     addonNames: [],
   });
-  assert.match(outrightTerms, /NON-REFUNDABLE/);
+  assert.doesNotMatch(outrightTerms, /NON-REFUNDABLE DEPOSIT/);
+  assert.match(outrightTerms, /Only the initial \$150 setup fee.*Priority Express/i);
   assert.match(outrightTerms, /not to exceed \$50\.00\/year/);
+
+  const outrightPriorityTerms = buildOutrightContractTerms({
+    businessName: 'Summit Roofing',
+    clientName: 'Sam Lee',
+    setupFee: 750,
+    startDate: 'Dec 15, 2026',
+    addonNames: ['Priority Express Turnaround Build'],
+  });
+  assert.match(outrightPriorityTerms, /Priority Express turnaround \(\+\$150\.00\) is NON-REFUNDABLE/);
 });
 
 test('validateContractSignature enforces signer name, consent checkbox, and PNG dataURL format', () => {
@@ -154,7 +164,7 @@ test('validateClientOnboardingSubmission enforces contract, autopay, domain/API 
   );
 });
 
-test('createDefaultEmailAutomationRules includes all four core triggers with autopay & non-refundable onboarding terms', () => {
+test('createDefaultEmailAutomationRules includes all four core triggers with Square autopay & updated non-refundable terms', () => {
   const rules = createDefaultEmailAutomationRules('Dec 15, 2026');
   assert.equal(rules.length, 4);
   assert.deepEqual(
@@ -162,7 +172,8 @@ test('createDefaultEmailAutomationRules includes all four core triggers with aut
     ['inquiry_received', 'quote_sent', 'contract_esign', 'build_kickoff']
   );
   const contractRule = rules.find((r) => r.id === 'contract_esign')!;
-  assert.match(contractRule.bodyTemplate, /NON-REFUNDABLE/);
+  assert.match(contractRule.bodyTemplate, /Only the initial \$150 setup fee \(and Priority Express turnaround, if selected\) is NON-REFUNDABLE/);
+  assert.match(contractRule.bodyTemplate, /Square/);
   assert.match(contractRule.bodyTemplate, /AUTOPAY/);
   assert.match(contractRule.bodyTemplate, /\$50\/year/);
   assert.match(contractRule.bodyTemplate, /Client Portal login/i);

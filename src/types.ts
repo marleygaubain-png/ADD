@@ -28,7 +28,7 @@ export type LeadStatus =
   | 'converted'
   | 'archived';
 export type SubscriptionStatus = 'active' | 'canceled' | 'past_due';
-export type GatewayMode = 'stripe' | 'sandbox';
+export type GatewayMode = 'square' | 'sandbox';
 export type AppView = 'marketing' | 'dashboard' | 'owner' | 'proposal';
 export type MarketingPage =
   | 'home'

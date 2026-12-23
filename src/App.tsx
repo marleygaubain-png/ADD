@@ -145,7 +145,7 @@ export default function App() {
   const [clientBuildStatus, setClientBuildStatus] = useState<ClientPortalBuildStatus | null>(null);
   const [clientEarlyPayoff, setClientEarlyPayoff] =
     useState<EarlyCancellationPayoffSummary | null>(null);
-  const [stripeReturnNotice, setStripeReturnNotice] = useState<string | null>(null);
+  const [checkoutReturnNotice, setCheckoutReturnNotice] = useState<string | null>(null);
 
   // Customer-only Account State (strictly isolated to THIS customer's ADD contract, billing, add-ons, deliverables, messages, and rewards)
   const [engine, setEngine] = useState<BookingEngineConfig>(() =>
@@ -506,7 +506,7 @@ export default function App() {
     refreshClientContracts,
   ]);
 
-  // Verify returning Stripe Checkout session if present in query params (works both signed-in and in external Stripe return tabs)
+  // Verify returning Square Checkout session if present in query params (works both signed-in and in external Square return tabs)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const checkoutStatus = params.get('checkout');
@@ -556,9 +556,9 @@ export default function App() {
                 billingEmail: data.billingEmail || user.email,
                 businessName:
                   data.businessName || user.businessName || engine.businessName,
-                cardBrand: data.cardBrand || 'Stripe',
+                cardBrand: data.cardBrand || 'Square',
                 cardLast4: data.cardLast4 || '4242',
-                gatewayMode: 'stripe',
+                gatewayMode: 'square',
                 sessionRef: data.sessionRef,
                 nextBillingDate: data.nextBillingDate,
                 contractStartDate: formatShortDate(nowDate),
@@ -569,8 +569,8 @@ export default function App() {
                 contractMonthsTotal,
               });
             }
-            setStripeReturnNotice(
-              `Stripe payment confirmed ($${Number(data.dueToday || 0).toFixed(2)}) for ${
+            setCheckoutReturnNotice(
+              `Square payment confirmed ($${Number(data.dueToday || 0).toFixed(2)}) for ${
                 data.businessName || data.planName || 'your account'
               }. Your account has been updated!`
             );
@@ -714,7 +714,7 @@ export default function App() {
     const baseDescription =
       payload.planId === 'outright_build'
         ? `Outright Build 50% Deposit (First 10 Founding Rate) — ${payload.businessName}`
-        : `Zero-Down Growth Plan Setup (First 10 Founding Rate) — ${payload.businessName}`;
+        : `12-Month Growth Plan Setup (First 10 Founding Rate) — ${payload.businessName}`;
     const addonSummary = formatAddonSummary(payload.selectedAddons || [], 68);
     const invoiceDescription = (
       addonSummary ? `${baseDescription} + ${addonSummary}` : baseDescription
@@ -1088,13 +1088,13 @@ export default function App() {
           onComplete={handleIntroComplete}
         />
       )}
-      {stripeReturnNotice && (
+      {checkoutReturnNotice && (
         <div
           role="status"
-          data-testid="stripe-return-confirmed-banner"
+          data-testid="square-return-confirmed-banner"
           className="bg-emerald-950/90 border-b border-emerald-400/40 text-emerald-100 px-4 py-2.5 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-3"
         >
-          <span>{stripeReturnNotice}</span>
+          <span>{checkoutReturnNotice}</span>
           {!user && (
             <button
               type="button"
@@ -1106,7 +1106,7 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={() => setStripeReturnNotice(null)}
+            onClick={() => setCheckoutReturnNotice(null)}
             className="underline text-emerald-100 hover:text-white text-xs"
           >
             Dismiss

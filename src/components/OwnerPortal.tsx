@@ -543,7 +543,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
     if (res.ok) {
       await fetchOverview(token);
       showNotice(
-        'Contract, Required Autopay ($150 non-refundable down) & Client Portal Login invite sent! Copy or open the invite link to review.'
+        'Contract, Required Square Autopay & Client Portal Login invite sent! Copy or open the invite link to review.'
       );
     } else {
       showNotice(data.error || 'Unable to send contract invite.');
@@ -1884,7 +1884,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                                 }}
                                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-[#070B14]"
                               >
-                                <option value="growth_plan">Zero-Down Growth (12-Mo Contract)</option>
+                                <option value="growth_plan">12-Month Growth Plan ($150 Setup + $149/mo)</option>
                                 <option value="outright_build">The Outright Build ($50/mo Opt.)</option>
                               </select>
                             </div>
@@ -1984,8 +1984,9 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                           <p className="text-[11px] text-slate-500">
                             When the customer has no remaining questions, click{' '}
                             <strong>Send Contract, Autopay &amp; Login Invite</strong> to email them
-                            the private onboarding link explaining required Autopay, non-refundable
-                            initial down payment, included URL (up to ${INCLUDED_DOMAIN_MAX_ANNUAL}/yr)
+                            the private onboarding link explaining required Square Autopay, that only
+                            the initial $150 setup fee (and Priority Express, if selected) is
+                            non-refundable, included URL (up to ${INCLUDED_DOMAIN_MAX_ANNUAL}/yr)
                             with domain renewal / API billing authorization, and Client Portal login
                             creation.
                           </p>
@@ -2515,7 +2516,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                     Gateway &amp; Revenue Ledger ({transactions.length})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Mode: <strong className="uppercase">{overview?.gatewayMode || 'sandbox'}</strong> ·
+                    Provider: <strong className="uppercase">Square</strong> ({overview?.gatewayMode || 'sandbox'}) ·
                     Maintenance simplified to flat ${MAINTENANCE_MONTHLY_RATE}/mo across all plans
                   </p>
                 </div>

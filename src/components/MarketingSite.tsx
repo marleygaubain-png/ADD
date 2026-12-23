@@ -628,9 +628,9 @@ export function MarketingSite({
                     </p>
                   </div>
                   <div className="p-3 rounded-lg surface-recessed">
-                    <p className="font-extrabold text-[#F4FAFF]">3. Contract, Autopay &amp; Login</p>
+                    <p className="font-extrabold text-[#F4FAFF]">3. Contract, Square Autopay &amp; Login</p>
                     <p className="text-[#94A3B8] mt-0.5">
-                      Sign your contract, add required Autopay ($150 non-refundable down), &amp; create your login.
+                      Sign your contract, add Square Autopay (only the $150 setup fee &amp; optional Priority Express are non-refundable), &amp; create your login.
                     </p>
                   </div>
                   <div className="p-3 rounded-lg surface-recessed">
@@ -647,7 +647,7 @@ export function MarketingSite({
                 className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch"
                 data-testid="pricing-plans-grid"
               >
-                {/* Featured Card: Zero-Down Growth Plan */}
+                {/* Featured Card: 12-Month Growth Plan */}
                 <article className="card-metallic-featured rounded-xl overflow-hidden flex flex-col justify-between w-full">
                   <div>
                     <div className="px-6 py-3 bg-[#0D1117]/85 border-b border-[#8E9BAE]/25 flex items-center justify-between gap-2">
@@ -759,9 +759,10 @@ export function MarketingSite({
                         : 'Request 12-Month Growth Quote & Contract'}
                     </button>
                     <p className="text-center text-xs text-[#94A3B8] leading-relaxed">
-                      Requires Autopay · Initial $150 down is non-refundable · Canceling during the
-                      12-month term requires paying the remaining contract balance in full · URL
-                      included up to $50/yr (same card covers renewals &amp; API billing).
+                      Requires Square Autopay · Only the initial $150 setup fee (and Priority Express,
+                      if selected) is non-refundable · Canceling during the 12-month term requires
+                      paying the remaining contract balance in full · URL included up to $50/yr (same
+                      card covers renewals &amp; API billing).
                     </p>
                   </div>
                 </article>
@@ -871,9 +872,10 @@ export function MarketingSite({
                         : 'Request Outright Build Quote & Contract'}
                     </button>
                     <p className="text-center text-xs text-[#94A3B8] leading-relaxed">
-                      Requires Autopay card on file · Initial launch deposit is non-refundable ·
-                      Month 1 FREE bug fixes → optional $50/mo maintenance cancelable anytime · URL
-                      included up to $50/yr (same card covers renewals &amp; API billing).
+                      Requires Square Autopay card on file · 50% kickoff deposit, 50% at launch ·
+                      Priority Express (+$150) is non-refundable if selected · Month 1 FREE bug fixes
+                      → optional $50/mo maintenance cancelable anytime · URL included up to $50/yr
+                      (same card covers renewals &amp; API billing).
                     </p>
                   </div>
                 </article>
@@ -1017,7 +1019,7 @@ export function MarketingSite({
                                   }`}
                                 >
                                   <Icon className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{addon.category} · Optional Upgrade</span>
+                                  <span>{addon.category} · Optional Upgrade · Non-Refundable</span>
                                 </span>
                                 <h4 className="font-display font-bold text-base leading-snug text-[#F4FAFF]">
                                   {addon.name}

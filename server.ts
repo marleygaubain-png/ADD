@@ -3,9 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import Stripe from 'stripe';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { verifySquareWebhookSignature } from './src/lib/squareWebhook.ts';
 import {
   FOUNDING_CLIENT_LIMIT,
   LAUNCH_DISCOUNT_PERCENT,
@@ -100,9 +100,162 @@ import type {
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
-const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
-const stripeClient = stripeSecretKey ? new Stripe(stripeSecretKey) : null;
+const squareAccessToken = process.env.SQUARE_ACCESS_TOKEN?.trim() || '';
+const squareLocationId = process.env.SQUARE_LOCATION_ID?.trim() || '';
+const squareEnvironment =
+  process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === 'sandbox' ? 'sandbox' : 'production';
+const squareApiBase =
+  squareEnvironment === 'sandbox'
+    ? 'https://connect.squareupsandbox.com'
+    : 'https://connect.squareup.com';
+const squareConfigured = Boolean(squareAccessToken && squareLocationId);
+const squareWebhookSignatureKey = process.env.SQUARE_WEBHOOK_SIGNATURE_KEY?.trim() || '';
+const squareWebhookNotificationUrl = process.env.SQUARE_WEBHOOK_NOTIFICATION_URL?.trim() || '';
+const SQUARE_API_VERSION = '2025-01-23';
+
+interface SquareLineItemInput {
+  name: string;
+  note?: string;
+  amountCents: number;
+}
+
+async function createSquarePaymentLink(params: {
+  lineItems: SquareLineItemInput[];
+  redirectUrl: string;
+  buyerEmail?: string;
+  metadata?: Record<string, string>;
+}): Promise<{ paymentLinkId: string; orderId: string; checkoutUrl: string }> {
+  if (!squareConfigured) {
+    throw new Error('Square Checkout is not configured on this server.');
+  }
+  const safeLineItems = params.lineItems
+    .filter((item) => item.amountCents > 0)
+    .map((item) => ({
+      name: item.name.slice(0, 500),
+      note: item.note ? item.note.slice(0, 500) : undefined,
+      quantity: '1',
+      base_price_money: {
+        amount: Math.round(item.amountCents),
+        currency: 'USD',
+      },
+    }));
+
+  if (safeLineItems.length === 0) {
+    throw new Error('At least one positive line item is required for Square Checkout.');
+  }
+
+  const sanitizedMetadata: Record<string, string> = {};
+  if (params.metadata) {
+    for (const [k, v] of Object.entries(params.metadata)) {
+      if (k && typeof v === 'string') {
+        sanitizedMetadata[k.slice(0, 60)] = v.slice(0, 255);
+      }
+    }
+  }
+
+  const response = await fetch(`${squareApiBase}/v2/online-checkout/payment-links`, {
+    method: 'POST',
+    headers: {
+      'Square-Version': SQUARE_API_VERSION,
+      Authorization: `Bearer ${squareAccessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      idempotency_key: crypto.randomUUID(),
+      order: {
+        location_id: squareLocationId,
+        line_items: safeLineItems,
+        ...(Object.keys(sanitizedMetadata).length > 0 ? { metadata: sanitizedMetadata } : {}),
+      },
+      checkout_options: {
+        redirect_url: params.redirectUrl,
+        ask_for_shipping_address: false,
+      },
+      ...(params.buyerEmail
+        ? {
+            pre_populated_data: {
+              buyer_email: params.buyerEmail,
+            },
+          }
+        : {}),
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    payment_link?: { id?: string; order_id?: string; url?: string; long_url?: string };
+    errors?: Array<{ detail?: string; code?: string }>;
+  };
+
+  if (!response.ok || !data.payment_link?.url || !data.payment_link?.order_id) {
+    const detail = data.errors?.[0]?.detail || `Square API returned HTTP ${response.status}`;
+    throw new Error(`Square Checkout error: ${detail}`);
+  }
+
+  return {
+    paymentLinkId: data.payment_link.id || '',
+    orderId: data.payment_link.order_id,
+    checkoutUrl: data.payment_link.url,
+  };
+}
+
+async function retrieveSquareOrderPaymentStatus(orderId: string): Promise<{
+  paid: boolean;
+  amountCents: number;
+  cardBrand: string;
+  cardLast4: string;
+}> {
+  if (!squareConfigured || !orderId) {
+    return { paid: false, amountCents: 0, cardBrand: 'Square', cardLast4: '4242' };
+  }
+
+  const response = await fetch(
+    `${squareApiBase}/v2/orders/${encodeURIComponent(orderId)}`,
+    {
+      method: 'GET',
+      headers: {
+        'Square-Version': SQUARE_API_VERSION,
+        Authorization: `Bearer ${squareAccessToken}`,
+      },
+    }
+  );
+
+  const data = (await response.json().catch(() => ({}))) as {
+    order?: {
+      state?: string;
+      total_money?: { amount?: number };
+      net_amount_due_money?: { amount?: number };
+      tenders?: Array<{
+        amount_money?: { amount?: number };
+        card_details?: { card?: { card_brand?: string; last_4?: string } };
+      }>;
+    };
+    errors?: Array<{ detail?: string }>;
+  };
+
+  if (!response.ok || !data.order) {
+    const detail = data.errors?.[0]?.detail || `Square Order lookup failed (${response.status})`;
+    throw new Error(detail);
+  }
+
+  const order = data.order;
+  const tenders = Array.isArray(order.tenders) ? order.tenders : [];
+  const totalAmount = Number(order.total_money?.amount ?? 0);
+  const netDue = Number(order.net_amount_due_money?.amount ?? totalAmount);
+  const paid =
+    order.state === 'COMPLETED' ||
+    tenders.length > 0 ||
+    (totalAmount > 0 && netDue === 0);
+
+  const firstCard = tenders[0]?.card_details?.card;
+  const cardBrand = firstCard?.card_brand
+    ? firstCard.card_brand.charAt(0) + firstCard.card_brand.slice(1).toLowerCase()
+    : 'Square';
+  const cardLast4 = firstCard?.last_4 && /^\d{4}$/.test(firstCard.last_4) ? firstCard.last_4 : '4242';
+  const amountCents =
+    Number(tenders[0]?.amount_money?.amount ?? 0) || totalAmount;
+
+  return { paid, amountCents, cardBrand, cardLast4 };
+}
 
 const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
 const emailFromAddress = process.env.EMAIL_FROM?.trim() || 'quotes@aubaindigital.com';
@@ -489,7 +642,7 @@ const publicReviews: TestimonialReview[] = [
     rating: 5,
     title: 'Launched in 8 days with 3D logo & QR business cards',
     comment:
-      'We grabbed the Zero-Down Growth Plan plus Priority Turnaround, the 3D Logo Kit, and print-ready QR business cards. Everything matched on day one and our clients scan the card straight into our live booking calendar.',
+      'We grabbed the 12-Month Growth Plan plus Priority Express, the 3D Logo Kit, and print-ready QR business cards. Everything matched on day one and our clients scan the card straight into our live booking calendar.',
     verified: true,
     createdAt: 'Dec 10, 2026',
   },
@@ -550,14 +703,15 @@ Accurate facts about Aubain Design and Digital (ADD):
 - How onboarding works (STRICTLY invite-only — no public checkout or self-serve account creation):
   1. Submit a detailed project inquiry on the Plans & Pricing page.
   2. Marley replies directly to answer any questions.
-  3. Once ready, Marley emails a private Contract, Autopay & Login Setup link where the client signs their service contract, adds required Autopay payment information, acknowledges the non-refundable initial $150 down payment and included domain allowance (up to $50/yr, with the same card on file used for future domain renewals and API billing), and creates their private Client Portal login.
+  3. Once ready, Marley emails a private Contract, Square Autopay & Login Setup link where the client signs their service contract, adds required Square Autopay payment information, acknowledges the refund policy (ONLY the initial $150 setup fee and optional Priority Express turnaround, if selected, are non-refundable) and included domain allowance (up to $50/yr, with the same card on file used for future domain renewals and API billing), and creates their private Client Portal login.
   4. Once approved & accepted in the Owner Portal, the client's portal shows their live build queue position and real-time build progress (Queue Position → Build Started → Finalizing Build for Bugs & Issues → Completed → Published).
-- Founding 10 Launch Sale (25% OFF with code LAUNCH10 — for our first 10 clients only):
-  1. Zero-Down Growth Plan: $150 non-refundable initial down/setup (Regular $200) + $149/mo on a binding 12-month autopay contract (Regular $199/mo). Canceling during the 12-month contract requires paying the remaining contract balance in full. Full website maintenance ($50/mo value) is included all 12 months, and once the 12-month contract completes, maintenance continues at a flat $50/mo and can be canceled anytime.
-  2. The Outright Build: $1,200 total (Regular $1,600 — save $400; 50% non-refundable launch deposit). Includes Month 1 FREE for bug fixes & adjustments, plus optional flat $50/mo Website Maintenance (cancel anytime).
-- Domain & API Billing: Initial URL/domain purchase is included up to $50/year. Clients agree that their Autopay card on file is used for future domain renewals and any third-party API billing setup.
+- Founding 10 Launch Sale (25% OFF with code LAUNCH10 — for our first 10 clients only; payments processed via Square):
+  1. 12-Month Growth Plan: $150 non-refundable initial setup fee (Regular $200) + $149/mo on a binding 12-month Square autopay contract (Regular $199/mo). Canceling during the 12-month contract requires paying the remaining contract balance in full. Full website maintenance ($50/mo value) is included all 12 months, and once the 12-month contract completes, maintenance continues at a flat $50/mo and can be canceled anytime.
+  2. The Outright Build: $1,200 total (Regular $1,600 — save $400; 50% kickoff deposit, 50% at launch). Includes Month 1 FREE for bug fixes & adjustments, plus optional flat $50/mo Website Maintenance via Square (cancel anytime).
+- Refund Policy: ONLY the initial $150 setup fee and Priority Express turnaround (+$150, if selected) are non-refundable.
+- Domain & API Billing: Initial URL/domain purchase is included up to $50/year. Clients agree that their Square Autopay card on file is used for future domain renewals and any third-party API billing setup.
 - Client Referral Rewards Program (in My Account -> Rewards): Existing clients get a personal referral code made of their First & Last Initials plus the last 4 digits of their sign-up phone number (for example, MA1900). For every new customer who submits a quote with that referral code, signs up, and has their site build accepted by ADD, the referring client earns a 50% OFF 1-Month Website Maintenance coupon ($25 instead of $50). They can redeem it anytime inside My Account whether they are subscribed to maintenance or not (it works as a one-time $25 30-day maintenance pass with no subscription required).
-- Turnaround: Standard build is 2 weeks. Optional Priority Turnaround (+$150 sale / $200 full) delivers in under 2 weeks.
+- Turnaround: Standard build is 2 weeks. Optional Priority Express turnaround (+$150 sale / $200 full, non-refundable if selected) delivers in under 2 weeks.
 - Day-One Launch Add-Ons (all 25% OFF with code LAUNCH10): 3D Logo & Brand Kit ($195 sale / $260 full), Business Card Design with QR Booking Code ($75 sale / $100 full), Social Media Launch Kit ($125 sale / $167 full), Google Business Profile & Local SEO Setup ($150 sale / $200 full), Branded Domain Email Setup ($95 sale / $127 full), Flyer & Door-Hanger QR Kit ($85 sale / $113 full).
 - Featured Live Production Build: Skip The Shop L.L.C. (skiptheshop.site) — mobile automotive service with 17-digit VIN decoder, 5-mile free radius + $3/mi up to 20 miles, and custom time blocks.
 - Available pages you can direct users to (ONLY choose from these exact page IDs in suggestedPages):
@@ -890,28 +1044,36 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Stripe Webhook endpoint MUST receive raw body before express.json()
+  // Square Webhook endpoint MUST receive raw body before express.json()
   app.post(
-    '/api/webhook/stripe',
+    '/api/webhook/square',
     express.raw({ type: 'application/json' }),
     (req, res) => {
-      if (!stripeClient || !stripeWebhookSecret) {
+      if (!squareConfigured || !squareWebhookSignatureKey) {
         return res.status(200).json({ received: true, mode: 'sandbox' });
       }
-      const signature = req.headers['stripe-signature'];
-      if (typeof signature !== 'string') {
-        return res.status(400).json({ error: 'Missing Stripe signature header.' });
+      const signature = req.headers['x-square-hmacsha256-signature'];
+      if (typeof signature !== 'string' || !signature.trim()) {
+        return res.status(400).json({ error: 'Missing Square webhook signature header.' });
+      }
+      const notificationUrl =
+        squareWebhookNotificationUrl || `${getAppOrigin(req)}/api/webhook/square`;
+      const isValid = verifySquareWebhookSignature({
+        rawBody: Buffer.isBuffer(req.body) ? req.body : String(req.body || ''),
+        signatureHeader: signature,
+        signatureKey: squareWebhookSignatureKey,
+        notificationUrl,
+      });
+      if (!isValid) {
+        return res.status(400).json({ error: 'Invalid Square webhook signature.' });
       }
       try {
-        const event = stripeClient.webhooks.constructEvent(
-          req.body,
-          signature,
-          stripeWebhookSecret
-        );
-        return res.status(200).json({ received: true, eventType: event.type });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Invalid webhook payload';
-        return res.status(400).json({ error: message });
+        const parsed = JSON.parse(
+          Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '{}')
+        ) as { type?: string };
+        return res.status(200).json({ received: true, eventType: parsed.type || 'unknown' });
+      } catch {
+        return res.status(400).json({ error: 'Invalid JSON webhook payload.' });
       }
     }
   );
@@ -1117,7 +1279,7 @@ async function startServer() {
       billingEmail: client.portalLoginEmail || client.email || client.contact,
       cardBrand: client.cardBrand || 'Visa',
       cardLast4: client.cardLast4 || '4242',
-      gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+      gatewayMode: squareConfigured ? 'square' : 'sandbox',
       sessionRef: client.contractId || client.id,
       nextBillingDate: computeNextBillingDate(),
       contractStartDate: startDate,
@@ -1413,13 +1575,13 @@ async function startServer() {
         passwordHash: hashPasswordScrypt(portalPassword),
       });
 
-      // Record initial non-refundable setup/deposit transaction
+      // Record initial onboarding setup/deposit transaction
       gatewayTransactions.unshift({
         id: `tx_${crypto.randomBytes(4).toString('hex')}`,
         businessName: client.businessName,
         billingEmail: portalLoginEmail,
         planId: contract.planId,
-        planName: `${contract.planName} (Non-Refundable Initial Setup + Autopay Enrolled)`,
+        planName: `${contract.planName} (Initial Onboarding + Square Autopay Enrolled)`,
         amount: contract.setupFee,
         monthlyAmount: contract.monthlyAmount,
         maintenanceActive: true,
@@ -1428,7 +1590,7 @@ async function startServer() {
         selectedAddons: contract.selectedAddons,
         cardBrand,
         cardLast4,
-        gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+        gatewayMode: squareConfigured ? 'square' : 'sandbox',
         sessionRef: `ctr_${contractHash}`,
         createdAt: formatToday(),
       });
@@ -1442,8 +1604,8 @@ async function startServer() {
             id: `comm_${crypto.randomBytes(4).toString('hex')}`,
             channel: 'client_action',
             to: 'Owner Portal',
-            subject: `Contract Signed, Autopay Enrolled & Portal Login Created — ${contract.businessName}`,
-            body: `${signerName} digitally signed the ${contract.planName} contract (Ref: ${contractHash}), enrolled ${cardBrand} •••• ${cardLast4} in required Autopay (including domain renewals & API billing), paid the non-refundable $${contract.setupFee.toFixed(2)} initial setup, and unlocked Client Portal login (${portalLoginEmail}). Ready for Owner build acceptance!`,
+            subject: `Contract Signed, Square Autopay Enrolled & Portal Login Created — ${contract.businessName}`,
+            body: `${signerName} digitally signed the ${contract.planName} contract (Ref: ${contractHash}), enrolled ${cardBrand} •••• ${cardLast4} in required Square Autopay (including domain renewals & API billing), paid $${contract.setupFee.toFixed(2)} due at onboarding, and unlocked Client Portal login (${portalLoginEmail}). Ready for Owner build acceptance!`,
             deliveryStatus: 'recorded',
             createdAt: signedAt,
           },
@@ -1490,10 +1652,12 @@ async function startServer() {
     }
   );
 
-  const pendingStripeOnboardings = new Map<
+  const pendingSquareOnboardings = new Map<
     string,
     {
       token: string;
+      orderId: string;
+      paymentLinkId: string;
       signerName: string;
       signatureDataUrl?: string;
       portalLoginEmail: string;
@@ -1502,14 +1666,14 @@ async function startServer() {
     }
   >();
 
-  // Create a real Stripe Hosted Checkout Session for Contract + Required Autopay + Portal Login Onboarding
+  // Create a live Square Hosted Checkout Payment Link for Contract + Required Autopay + Portal Login Onboarding
   app.post(
-    '/api/proposals/:token/create-stripe-session',
+    '/api/proposals/:token/create-square-session',
     express.json({ limit: '256kb' }),
     async (req, res) => {
-      if (!stripeClient) {
+      if (!squareConfigured) {
         return res.status(400).json({
-          error: 'Stripe Checkout is not configured on this server. Use Direct Autopay Card entry.',
+          error: 'Square Checkout is not configured on this server. Use Direct Autopay Card entry.',
         });
       }
       const token = String(req.params.token || '').trim();
@@ -1542,11 +1706,11 @@ async function startServer() {
           : undefined;
 
       if (signerName.length < 2) {
-        return res.status(400).json({ error: 'Enter your full legal name before continuing to Stripe.' });
+        return res.status(400).json({ error: 'Enter your full legal name before continuing to Square.' });
       }
       if (!agreedToTerms || !agreedToAutopayAndNonRefundable || !agreedToDomainAndApiBilling) {
         return res.status(400).json({
-          error: 'Check all three contract, Autopay, and domain/API billing authorization boxes before continuing to Stripe.',
+          error: 'Check all three contract, Square Autopay, and domain/API billing authorization boxes before continuing to Square.',
         });
       }
       if (!portalLoginEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(portalLoginEmail)) {
@@ -1567,46 +1731,20 @@ async function startServer() {
 
       try {
         const origin = getAppOrigin(req);
-        const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
-        if (contract.setupFee > 0) {
-          lineItems.push({
-            price_data: {
-              currency: 'usd',
-              product_data: {
-                name: `${contract.planName} — Non-Refundable Initial Setup & Onboarding`,
-                description: `Custom website build onboarding for ${contract.businessName}`,
-              },
-              unit_amount: Math.round(contract.setupFee * 100),
+        const sessionRef = `sq_onb_${crypto.randomBytes(10).toString('hex')}`;
+        const amountDue = contract.setupFee > 0 ? contract.setupFee : 150;
+        const link = await createSquarePaymentLink({
+          lineItems: [
+            {
+              name: `${contract.planName} — Onboarding Payment`,
+              note: `Custom website build onboarding for ${contract.businessName}. Only the initial $150 setup fee and Priority Express (if selected) are non-refundable.`,
+              amountCents: Math.round(amountDue * 100),
             },
-            quantity: 1,
-          });
-        }
-        const hasRecurring = contract.monthlyAmount > 0;
-        if (hasRecurring) {
-          lineItems.push({
-            price_data: {
-              currency: 'usd',
-              product_data: {
-                name:
-                  contract.planId === 'outright_build'
-                    ? 'Website Maintenance Subscription ($50/mo · Month 1 FREE)'
-                    : `${contract.planName} — Required Autopay (12-Month Contract · Maintenance Included)`,
-                description: `Includes domain registration up to $${INCLUDED_DOMAIN_MAX_ANNUAL}/yr`,
-              },
-              unit_amount: Math.round(contract.monthlyAmount * 100),
-              recurring: { interval: 'month' },
-            },
-            quantity: 1,
-          });
-        }
-
-        const session = await stripeClient.checkout.sessions.create({
-          mode: hasRecurring ? 'subscription' : 'payment',
-          customer_email: portalLoginEmail,
-          line_items: lineItems,
-          ...(hasRecurring && contract.planId === 'outright_build'
-            ? { subscription_data: { trial_period_days: 30 } }
-            : {}),
+          ],
+          redirectUrl: `${origin}/?proposal_square=success&proposal_token=${encodeURIComponent(
+            token
+          )}&session_id=${encodeURIComponent(sessionRef)}#proposal/${encodeURIComponent(token)}`,
+          buyerEmail: portalLoginEmail,
           metadata: {
             onboardingContractToken: token,
             businessName: contract.businessName,
@@ -1614,14 +1752,12 @@ async function startServer() {
             portalLoginEmail,
             signerName,
           },
-          success_url: `${origin}/?proposal_stripe=success&proposal_token=${encodeURIComponent(
-            token
-          )}&session_id={CHECKOUT_SESSION_ID}#proposal/${encodeURIComponent(token)}`,
-          cancel_url: `${origin}/#proposal/${encodeURIComponent(token)}`,
         });
 
-        pendingStripeOnboardings.set(session.id, {
+        pendingSquareOnboardings.set(sessionRef, {
           token,
+          orderId: link.orderId,
+          paymentLinkId: link.paymentLinkId,
           signerName,
           signatureDataUrl: signatureDataUrl || undefined,
           portalLoginEmail,
@@ -1630,29 +1766,29 @@ async function startServer() {
         });
 
         return res.json({
-          mode: 'stripe',
-          checkoutUrl: session.url,
-          sessionId: session.id,
+          mode: 'square',
+          checkoutUrl: link.checkoutUrl,
+          sessionId: sessionRef,
         });
       } catch (err) {
         const message =
-          err instanceof Error ? err.message : 'Unable to start Stripe Checkout right now.';
+          err instanceof Error ? err.message : 'Unable to start Square Checkout right now.';
         return res.status(500).json({ error: message });
       }
     }
   );
 
-  // Verify completed Stripe Checkout Session for Contract + Autopay + Portal Login Onboarding
-  app.post('/api/proposals/:token/complete-stripe', async (req, res) => {
-    if (!stripeClient) {
-      return res.status(400).json({ error: 'Stripe Checkout is not configured.' });
+  // Verify completed Square Checkout Payment Link for Contract + Autopay + Portal Login Onboarding
+  app.post('/api/proposals/:token/complete-square', async (req, res) => {
+    if (!squareConfigured) {
+      return res.status(400).json({ error: 'Square Checkout is not configured.' });
     }
     const token = String(req.params.token || '').trim();
     const sessionId =
       typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
     const contract = digitalContracts.find((c) => c.token === token);
     if (!contract || !sessionId) {
-      return res.status(404).json({ error: 'Contract or Stripe session not found.' });
+      return res.status(404).json({ error: 'Contract or Square session not found.' });
     }
 
     if (contract.status === 'signed' && contract.clientId) {
@@ -1670,34 +1806,32 @@ async function startServer() {
       }
     }
 
+    const pending = pendingSquareOnboardings.get(sessionId);
+    if (!pending || pending.token !== token) {
+      return res.status(404).json({ error: 'Square onboarding session not found or expired.' });
+    }
+
     try {
-      const session = await stripeClient.checkout.sessions.retrieve(sessionId);
-      const isPaid = session.payment_status === 'paid' || session.status === 'complete';
-      if (!isPaid) {
+      const paymentStatus = await retrieveSquareOrderPaymentStatus(pending.orderId);
+      if (!paymentStatus.paid) {
         return res.json({ verified: false });
       }
 
-      const pending = pendingStripeOnboardings.get(sessionId);
       const signerName =
-        pending?.signerName ||
-        session.metadata?.signerName ||
-        session.customer_details?.name ||
+        pending.signerName ||
         contract.clientName ||
         contract.businessName;
       const portalLoginEmail = (
-        pending?.portalLoginEmail ||
-        session.metadata?.portalLoginEmail ||
-        session.customer_details?.email ||
-        session.customer_email ||
+        pending.portalLoginEmail ||
         contract.clientEmail
       )
         .trim()
         .toLowerCase();
 
-      const cardBrand = 'Stripe';
-      const cardLast4 = 'Stripe';
+      const cardBrand = paymentStatus.cardBrand || 'Square';
+      const cardLast4 = paymentStatus.cardLast4 || '4242';
       const signedAt = formatTimestamp();
-      const hashInput = `${contract.id}|${contract.businessName}|${signerName}|${session.id}|${portalLoginEmail}|${signedAt}`;
+      const hashInput = `${contract.id}|${contract.businessName}|${signerName}|${pending.orderId}|${portalLoginEmail}|${signedAt}`;
       const contractHash = crypto
         .createHash('sha256')
         .update(hashInput)
@@ -1707,7 +1841,7 @@ async function startServer() {
 
       contract.status = 'signed';
       contract.signerName = signerName;
-      contract.signatureDataUrl = pending?.signatureDataUrl;
+      contract.signatureDataUrl = pending.signatureDataUrl;
       contract.signedAt = signedAt;
       contract.contractHash = contractHash;
       contract.autopayAuthorized = true;
@@ -1716,7 +1850,7 @@ async function startServer() {
       contract.domainApiBillingAuthorized = true;
       contract.domainAllowanceAnnual = INCLUDED_DOMAIN_MAX_ANNUAL;
       contract.cardBrand = cardBrand;
-      contract.cardLast4 = '4242';
+      contract.cardLast4 = cardLast4;
       contract.portalLoginEmail = portalLoginEmail;
 
       const linkedLead = contract.leadId
@@ -1756,18 +1890,18 @@ async function startServer() {
           ownerId: `client_${referralCode.toLowerCase()}`,
           notes:
             contract.scopeSummary ||
-            'Completed contract e-signature, Stripe Autopay enrollment, and Client Portal login creation.',
+            'Completed contract e-signature, Square Autopay enrollment, and Client Portal login creation.',
           referredByCode: linkedLead?.referralCode || undefined,
           customerAccepted: true,
           buildAccepted: false,
           buildStage: 'awaiting_acceptance',
           queuePosition: 0,
           buildStatusNote:
-            'Contract signed & Stripe Autopay verified. Waiting for Owner Portal build acceptance to enter production queue.',
+            'Contract signed & Square Autopay verified. Waiting for Owner Portal build acceptance to enter production queue.',
           buildStatusUpdatedAt: signedAt,
           autopayEnabled: true,
           cardBrand,
-          cardLast4: '4242',
+          cardLast4,
           domainApiBillingAuthorized: true,
           domainAllowanceAnnual: INCLUDED_DOMAIN_MAX_ANNUAL,
           portalLoginEmail,
@@ -1782,7 +1916,7 @@ async function startServer() {
         contract.clientId = client.id;
       }
 
-      if (pending?.passwordHash) {
+      if (pending.passwordHash) {
         clientCredentials.set(portalLoginEmail, {
           email: portalLoginEmail,
           clientId: client.id,
@@ -1790,23 +1924,26 @@ async function startServer() {
         });
       }
 
-      if (!gatewayTransactions.some((t) => t.sessionRef === session.id)) {
+      if (!gatewayTransactions.some((t) => t.sessionRef === pending.orderId)) {
         gatewayTransactions.unshift({
           id: `tx_${crypto.randomBytes(4).toString('hex')}`,
           businessName: client.businessName,
           billingEmail: portalLoginEmail,
           planId: contract.planId,
-          planName: `${contract.planName} (Stripe Checkout + Autopay Enrolled)`,
-          amount: (session.amount_total ?? contract.setupFee * 100) / 100,
+          planName: `${contract.planName} (Square Checkout + Autopay Enrolled)`,
+          amount:
+            paymentStatus.amountCents > 0
+              ? paymentStatus.amountCents / 100
+              : contract.setupFee,
           monthlyAmount: contract.monthlyAmount,
           maintenanceActive: true,
           maintenanceMonthlyAmount: MAINTENANCE_MONTHLY_RATE,
           priorityTurnaround: contract.selectedAddons.includes('priority_turnaround'),
           selectedAddons: contract.selectedAddons,
-          cardBrand: 'Stripe',
-          cardLast4: '4242',
-          gatewayMode: 'stripe',
-          sessionRef: session.id,
+          cardBrand,
+          cardLast4,
+          gatewayMode: 'square',
+          sessionRef: pending.orderId,
           createdAt: formatToday(),
         });
       }
@@ -1816,7 +1953,7 @@ async function startServer() {
         linkedLead.contractStatus = 'signed';
         linkedLead.updatedAt = formatToday();
       }
-      pendingStripeOnboardings.delete(sessionId);
+      pendingSquareOnboardings.delete(sessionId);
 
       const clientToken = signClientToken(client.id, portalLoginEmail);
       const portalSnapshot = buildClientPortalSnapshot(client);
@@ -1830,7 +1967,7 @@ async function startServer() {
       });
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Unable to verify Stripe payment status.';
+        err instanceof Error ? err.message : 'Unable to verify Square payment status.';
       return res.status(500).json({ error: message });
     }
   });
@@ -1953,7 +2090,7 @@ async function startServer() {
 
     return res.json({
       owner: { username: ownerUser, role: 'owner' },
-      gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+      gatewayMode: squareConfigured ? 'square' : 'sandbox',
       emailProviderConfigured: Boolean(resendApiKey),
       summary: {
         totalMrr,
@@ -2523,7 +2660,7 @@ async function startServer() {
         maintenanceMonthlyAmount: 0,
         cardBrand: client.cardBrand || 'Visa',
         cardLast4: client.cardLast4 || '4242',
-        gatewayMode: stripeClient ? 'stripe' : 'sandbox',
+        gatewayMode: squareConfigured ? 'square' : 'sandbox',
         sessionRef: `payoff_${crypto.randomBytes(4).toString('hex')}`,
         createdAt: formatToday(),
       });
@@ -3595,11 +3732,30 @@ async function startServer() {
     }
   });
 
-  // --- SUBSCRIPTION PAYMENT GATEWAY ROUTES ---
+  // --- SQUARE PAYMENT GATEWAY ROUTES ---
+
+  const pendingSquareCheckouts = new Map<
+    string,
+    {
+      orderId: string;
+      paymentLinkId: string;
+      planId: PlanId;
+      businessName: string;
+      billingEmail: string;
+      selectedAddons: AddonId[];
+      includeMaintenance: boolean;
+      applyLaunchCode: boolean;
+      promoCode: string;
+      dueToday: number;
+      createdAtMs: number;
+    }
+  >();
 
   app.get('/api/checkout/config', (_req, res) => {
     res.json({
-      mode: stripeClient ? 'stripe' : 'sandbox',
+      provider: 'square',
+      environment: squareEnvironment,
+      mode: squareConfigured ? 'square' : 'sandbox',
       plans: PLANS,
       addons: PACKAGE_ADDONS,
       foundingClientLimit: FOUNDING_CLIENT_LIMIT,
@@ -3667,67 +3823,37 @@ async function startServer() {
 
       const forceSandbox = Boolean(req.body?.forceSandbox);
 
-      if (stripeClient && !forceSandbox) {
+      if (squareConfigured && !forceSandbox) {
         const origin = getAppOrigin(req);
-        const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
+        const sessionRef = `sq_chk_${crypto.randomBytes(10).toString('hex')}`;
+        const lineItems: SquareLineItemInput[] = [];
 
         if (baseSetupDue > 0) {
           lineItems.push({
-            price_data: {
-              currency: 'usd',
-              product_data: {
-                name:
-                  plan.id === 'outright_build'
-                    ? 'The Outright Build — 50% Launch Deposit (First 10 Founding Rate)'
-                    : 'Zero-Down Growth Plan — One-Time Setup (First 10 Founding Rate)',
-                description: `Custom booking engine onboarding for ${businessName}`,
-              },
-              unit_amount: Math.round(baseSetupDue * 100),
-            },
-            quantity: 1,
+            name:
+              plan.id === 'outright_build'
+                ? 'The Outright Build — 50% Launch Deposit (First 10 Founding Rate)'
+                : '12-Month Growth Plan — Initial $150 Setup Fee (Non-Refundable)',
+            note: `Custom booking engine onboarding for ${businessName}`,
+            amountCents: Math.round(baseSetupDue * 100),
           });
         }
 
         for (const addon of totals.selectedAddons) {
+          const addonPrice = effectiveLaunchApplied ? addon.price : addon.fullPrice;
+          const nonRefundableNote =
+            addon.id === 'priority_turnaround' ? ' (Non-Refundable)' : '';
           lineItems.push({
-            price_data: {
-              currency: 'usd',
-              product_data: {
-                name: `${addon.name} (Day-One Add-On)`,
-                description: `${addon.deliverable} — ${businessName}`,
-              },
-              unit_amount: Math.round(addon.price * 100),
-            },
-            quantity: 1,
+            name: `${addon.name}${nonRefundableNote}`,
+            note: `${addon.deliverable} — ${businessName}`,
+            amountCents: Math.round(addonPrice * 100),
           });
         }
 
-        const hasRecurring = totals.monthlyAmount > 0;
-        if (hasRecurring) {
-          lineItems.push({
-            price_data: {
-              currency: 'usd',
-              product_data: {
-                name:
-                  plan.id === 'outright_build'
-                    ? 'Website Maintenance Subscription ($50/mo · Month 1 FREE)'
-                    : `${plan.name} — Monthly Plan (12-Mo Contract · Maintenance Included)`,
-                description: totals.maintenanceSummary,
-              },
-              unit_amount: Math.round(totals.monthlyAmount * 100),
-              recurring: { interval: 'month' },
-            },
-            quantity: 1,
-          });
-        }
-
-        const session = await stripeClient.checkout.sessions.create({
-          mode: hasRecurring ? 'subscription' : 'payment',
-          customer_email: billingEmail,
-          line_items: lineItems,
-          ...(hasRecurring && plan.id === 'outright_build'
-            ? { subscription_data: { trial_period_days: 30 } }
-            : {}),
+        const link = await createSquarePaymentLink({
+          lineItems,
+          redirectUrl: `${origin}/?checkout=success&session_id=${encodeURIComponent(sessionRef)}`,
+          buyerEmail: billingEmail,
           metadata: {
             planId: plan.id,
             businessName,
@@ -3736,14 +3862,26 @@ async function startServer() {
             includeMaintenance: String(includeMaintenance),
             addonIds: selectedAddons.join(','),
           },
-          success_url: `${origin}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${origin}/?checkout=canceled`,
+        });
+
+        pendingSquareCheckouts.set(sessionRef, {
+          orderId: link.orderId,
+          paymentLinkId: link.paymentLinkId,
+          planId: plan.id,
+          businessName,
+          billingEmail,
+          selectedAddons,
+          includeMaintenance,
+          applyLaunchCode: effectiveLaunchApplied,
+          promoCode: promoCode || '',
+          dueToday,
+          createdAtMs: Date.now(),
         });
 
         return res.json({
-          mode: 'stripe',
-          checkoutUrl: session.url,
-          sessionId: session.id,
+          mode: 'square',
+          checkoutUrl: link.checkoutUrl,
+          sessionId: sessionRef,
           dueToday,
         });
       }
@@ -3853,41 +3991,32 @@ async function startServer() {
 
   app.get('/api/checkout/verify-session', async (req, res) => {
     const sessionId = typeof req.query.session_id === 'string' ? req.query.session_id.trim() : '';
-    if (!sessionId || !stripeClient) {
-      return res.status(400).json({ error: 'No active Stripe session to verify.' });
+    if (!sessionId || !squareConfigured) {
+      return res.status(400).json({ error: 'No active Square checkout session to verify.' });
+    }
+    const pending = pendingSquareCheckouts.get(sessionId);
+    if (!pending) {
+      return res.status(404).json({ error: 'Square checkout session not found or already expired.' });
     }
     try {
-      const session = await stripeClient.checkout.sessions.retrieve(sessionId);
-      const planId = (session.metadata?.planId as PlanId) || 'growth_plan';
-      const rawAddonIds = session.metadata?.addonIds
-        ? session.metadata.addonIds.split(',').filter(Boolean)
-        : [];
-      const selectedAddons = normalizeAddonIds(
-        rawAddonIds,
-        session.metadata?.priorityTurnaround === 'true'
-      );
-      const includeMaintenance = session.metadata?.includeMaintenance !== 'false';
+      const paymentStatus = await retrieveSquareOrderPaymentStatus(pending.orderId);
       const totals = calculateCheckoutTotals({
-        planId,
-        addonIds: selectedAddons,
-        includeMaintenance,
+        planId: pending.planId,
+        addonIds: pending.selectedAddons,
+        includeMaintenance: pending.includeMaintenance,
+        applyLaunchCode: pending.applyLaunchCode,
       });
-      const plan = PLANS[planId] || PLANS.growth_plan;
-      const verified = session.payment_status === 'paid' || session.status === 'complete';
-      const businessName = (session.metadata?.businessName || '').trim();
-      const billingEmail = (
-        session.customer_details?.email ||
-        session.customer_email ||
-        ''
-      ).trim();
-      const paidAmount = (session.amount_total ?? totals.dueToday * 100) / 100;
+      const plan = PLANS[pending.planId] || PLANS.growth_plan;
+      const verified = paymentStatus.paid;
+      const paidAmount =
+        paymentStatus.amountCents > 0 ? paymentStatus.amountCents / 100 : pending.dueToday;
 
       if (verified) {
-        if (!gatewayTransactions.some((t) => t.sessionRef === session.id)) {
+        if (!gatewayTransactions.some((t) => t.sessionRef === pending.orderId)) {
           gatewayTransactions.unshift({
             id: `tx_${crypto.randomBytes(4).toString('hex')}`,
-            businessName: businessName || billingEmail || 'ADD Client',
-            billingEmail,
+            businessName: pending.businessName || pending.billingEmail || 'ADD Client',
+            billingEmail: pending.billingEmail,
             planId: plan.id,
             planName: plan.name,
             amount: paidAmount,
@@ -3895,26 +4024,27 @@ async function startServer() {
             maintenanceActive: totals.includeMaintenance,
             maintenanceMonthlyAmount: totals.maintenanceMonthlyAmount,
             priorityTurnaround: totals.hasPriority,
-            selectedAddons,
-            cardBrand: 'Stripe',
-            cardLast4: '4242',
-            gatewayMode: 'stripe',
-            sessionRef: session.id,
+            selectedAddons: pending.selectedAddons,
+            cardBrand: paymentStatus.cardBrand,
+            cardLast4: paymentStatus.cardLast4,
+            gatewayMode: 'square',
+            sessionRef: pending.orderId,
             createdAt: formatToday(),
           });
         }
 
         const matchedClient = agencyClients.find(
           (c) =>
-            (businessName && c.businessName.toLowerCase() === businessName.toLowerCase()) ||
-            (billingEmail &&
-              (c.email?.toLowerCase() === billingEmail.toLowerCase() ||
-                c.portalLoginEmail?.toLowerCase() === billingEmail.toLowerCase()))
+            (pending.businessName &&
+              c.businessName.toLowerCase() === pending.businessName.toLowerCase()) ||
+            (pending.billingEmail &&
+              (c.email?.toLowerCase() === pending.billingEmail.toLowerCase() ||
+                c.portalLoginEmail?.toLowerCase() === pending.billingEmail.toLowerCase()))
         );
         if (matchedClient) {
           matchedClient.selectedAddons = normalizeAddonIds([
             ...(matchedClient.selectedAddons || []),
-            ...selectedAddons,
+            ...pending.selectedAddons,
           ]);
           if (totals.hasPriority) {
             matchedClient.priorityTurnaround = true;
@@ -3924,12 +4054,12 @@ async function startServer() {
 
       return res.json({
         verified,
-        sessionRef: session.id,
+        sessionRef: pending.orderId,
         planId: plan.id,
         planName: plan.name,
-        businessName,
+        businessName: pending.businessName,
         priorityTurnaround: totals.hasPriority,
-        selectedAddons,
+        selectedAddons: pending.selectedAddons,
         dueToday: paidAmount,
         monthlyAmount: totals.monthlyAmount,
         includeMaintenance: totals.includeMaintenance,
@@ -3938,13 +4068,13 @@ async function startServer() {
         maintenancePostContractRate: totals.maintenancePostContractRate,
         maintenanceFirstMonthFree: totals.maintenanceFirstMonthFree,
         maintenanceSummary: totals.maintenanceSummary,
-        billingEmail,
-        cardBrand: 'Stripe',
-        cardLast4: '4242',
+        billingEmail: pending.billingEmail,
+        cardBrand: paymentStatus.cardBrand,
+        cardLast4: paymentStatus.cardLast4,
         nextBillingDate: computeNextBillingDate(),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to verify Stripe session.';
+      const message = err instanceof Error ? err.message : 'Failed to verify Square checkout session.';
       return res.status(500).json({ error: message });
     }
   });

@@ -30,9 +30,9 @@ import {
 } from '../lib/pricing';
 import {
   detectEmbeddedIframe,
-  isTrustedStripeCheckoutUrl,
-  shouldUseExternalTabForStripe,
-} from '../lib/stripeHandoff';
+  isTrustedSquareCheckoutUrl,
+  shouldUseExternalTabForSquare,
+} from '../lib/squareHandoff';
 import type {
   AddonId,
   GatewayMode,
@@ -95,7 +95,7 @@ export function SubscriptionGatewayModal({
   const [includeMaintenance, setIncludeMaintenance] = useState<boolean>(
     initialIncludeMaintenance
   );
-  const [serverStripeAvailable, setServerStripeAvailable] = useState<boolean>(false);
+  const [serverSquareAvailable, setServerSquareAvailable] = useState<boolean>(false);
   const [gatewayMode, setGatewayMode] = useState<GatewayMode>('sandbox');
   const [billingEmail, setBillingEmail] = useState(user?.email || '');
   const [businessName, setBusinessName] = useState(
@@ -121,13 +121,13 @@ export function SubscriptionGatewayModal({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
-  const [pendingStripeSession, setPendingStripeSession] = useState<{
+  const [pendingSquareSession, setPendingSquareSession] = useState<{
     checkoutUrl: string;
     sessionId: string;
     dueToday: number;
   } | null>(null);
-  const [verifyingStripe, setVerifyingStripe] = useState(false);
-  const [stripeStatusHint, setStripeStatusHint] = useState<string | null>(null);
+  const [verifyingSquare, setVerifyingSquare] = useState(false);
+  const [squareStatusHint, setSquareStatusHint] = useState<string | null>(null);
 
   useEffect(() => {
     setPlanId(initialPlanId);
@@ -147,8 +147,8 @@ export function SubscriptionGatewayModal({
       });
       setPromoError(null);
       setSubmitError(null);
-      setPendingStripeSession(null);
-      setStripeStatusHint(null);
+      setPendingSquareSession(null);
+      setSquareStatusHint(null);
     }
   }, [isOpen, initialAddonIds, initialIncludeMaintenance]);
 
@@ -169,25 +169,25 @@ export function SubscriptionGatewayModal({
     fetch('/api/checkout/config')
       .then((r) => r.json())
       .then((data) => {
-        if (data?.mode === 'stripe') {
-          setServerStripeAvailable(true);
-          setGatewayMode('stripe');
+        if (data?.mode === 'square') {
+          setServerSquareAvailable(true);
+          setGatewayMode('square');
         } else {
-          setServerStripeAvailable(false);
+          setServerSquareAvailable(false);
           setGatewayMode('sandbox');
         }
       })
       .catch(() => {
-        setServerStripeAvailable(false);
+        setServerSquareAvailable(false);
         setGatewayMode('sandbox');
       });
   }, [isOpen]);
 
-  const checkPendingStripeSession = async (sessionId: string, manual = false) => {
+  const checkPendingSquareSession = async (sessionId: string, manual = false) => {
     if (!sessionId) return;
     if (manual) {
-      setVerifyingStripe(true);
-      setStripeStatusHint(null);
+      setVerifyingSquare(true);
+      setSquareStatusHint(null);
     }
     try {
       const res = await fetch(
@@ -226,9 +226,9 @@ export function SubscriptionGatewayModal({
           billingEmail: data.billingEmail || billingEmail.trim(),
           businessName: data.businessName || businessName.trim(),
           phoneNumber: phoneNumber.trim() || undefined,
-          cardBrand: data.cardBrand || 'Stripe',
+          cardBrand: data.cardBrand || 'Square',
           cardLast4: data.cardLast4 || '4242',
-          gatewayMode: 'stripe',
+          gatewayMode: 'square',
           sessionRef: data.sessionRef,
           nextBillingDate: data.nextBillingDate,
           contractStartDate: formatShortDate(nowDate),
@@ -238,33 +238,33 @@ export function SubscriptionGatewayModal({
               : undefined,
           contractMonthsTotal,
         });
-        setPendingStripeSession(null);
+        setPendingSquareSession(null);
         onClose();
         return;
       }
       if (manual) {
-        setStripeStatusHint(
-          'Waiting for Stripe payment confirmation — finish paying in the Stripe tab, then click Verify again.'
+        setSquareStatusHint(
+          'Waiting for Square payment confirmation — finish paying in the Square tab, then click Verify again.'
         );
       }
     } catch {
       if (manual) {
-        setStripeStatusHint('Could not check Stripe session status yet. Try again in a moment.');
+        setSquareStatusHint('Could not check Square checkout status yet. Try again in a moment.');
       }
     } finally {
       if (manual) {
-        setVerifyingStripe(false);
+        setVerifyingSquare(false);
       }
     }
   };
 
   useEffect(() => {
-    if (!isOpen || !pendingStripeSession?.sessionId) return;
+    if (!isOpen || !pendingSquareSession?.sessionId) return;
     const timer = window.setInterval(() => {
-      void checkPendingStripeSession(pendingStripeSession.sessionId, false);
+      void checkPendingSquareSession(pendingSquareSession.sessionId, false);
     }, 2800);
     return () => window.clearInterval(timer);
-  }, [isOpen, pendingStripeSession?.sessionId]);
+  }, [isOpen, pendingSquareSession?.sessionId]);
 
   if (!isOpen) return null;
 
@@ -397,21 +397,21 @@ export function SubscriptionGatewayModal({
         return;
       }
 
-      if (data.mode === 'stripe' && data.checkoutUrl) {
-        if (!isTrustedStripeCheckoutUrl(data.checkoutUrl)) {
-          setSubmitError('Received an invalid Stripe Checkout URL from server.');
+      if (data.mode === 'square' && data.checkoutUrl) {
+        if (!isTrustedSquareCheckoutUrl(data.checkoutUrl)) {
+          setSubmitError('Received an invalid Square Checkout URL from server.');
           setProcessing(false);
           return;
         }
-        // Stripe Hosted Checkout sets X-Frame-Options: DENY / frame-ancestors 'none'.
-        // Inside any embedded preview iframe, navigating window.location directly blanks the frame.
-        if (shouldUseExternalTabForStripe(detectEmbeddedIframe())) {
-          setPendingStripeSession({
+        // Square Hosted Checkout restricts iframe embedding. Inside an embedded preview frame,
+        // open Square in a top-level browser tab while polling the server for completion.
+        if (shouldUseExternalTabForSquare(detectEmbeddedIframe())) {
+          setPendingSquareSession({
             checkoutUrl: data.checkoutUrl,
             sessionId: data.sessionId,
             dueToday: typeof data.dueToday === 'number' ? data.dueToday : dueToday,
           });
-          setStripeStatusHint(null);
+          setSquareStatusHint(null);
           setProcessing(false);
           return;
         }
@@ -656,7 +656,9 @@ export function SubscriptionGatewayModal({
             <div className="pt-3 border-t border-[#8E9BAE]/20 space-y-2 text-xs">
               <div className="flex items-center justify-between text-[#CBD5E1]">
                 <span>
-                  {plan.id === 'outright_build' ? '50% Launch Deposit' : 'One-Time Setup Fee'}
+                  {plan.id === 'outright_build'
+                    ? '50% Launch Deposit'
+                    : 'Initial Setup Fee ($150 Non-Refundable)'}
                 </span>
                 <span className="font-mono tabular-nums font-semibold text-[#F4FAFF] inline-flex items-center gap-1.5">
                   {launchCodeApplied && (
@@ -805,7 +807,7 @@ export function SubscriptionGatewayModal({
 
           {/* Right Payment Form */}
           <form onSubmit={handleSubmit} noValidate className="md:col-span-7 p-6 bg-[#1C222B] space-y-4">
-            {serverStripeAvailable && (
+            {serverSquareAvailable && (
               <div
                 role="tablist"
                 aria-label="Payment Method"
@@ -814,21 +816,21 @@ export function SubscriptionGatewayModal({
                 <button
                   type="button"
                   role="tab"
-                  data-testid="gateway-method-stripe"
-                  aria-selected={gatewayMode === 'stripe'}
+                  data-testid="gateway-method-square"
+                  aria-selected={gatewayMode === 'square'}
                   onClick={() => {
-                    setGatewayMode('stripe');
-                    setPendingStripeSession(null);
+                    setGatewayMode('square');
+                    setPendingSquareSession(null);
                     setSubmitError(null);
                   }}
                   className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                    gatewayMode === 'stripe'
+                    gatewayMode === 'square'
                       ? 'btn-anodized text-[#F4FAFF]'
                       : 'text-[#94A3B8] hover:text-[#F4FAFF]'
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5 text-[#00E5FF]" />
-                  <span>Pay with Stripe</span>
+                  <span>Pay with Square</span>
                 </button>
                 <button
                   type="button"
@@ -837,7 +839,7 @@ export function SubscriptionGatewayModal({
                   aria-selected={gatewayMode === 'sandbox'}
                   onClick={() => {
                     setGatewayMode('sandbox');
-                    setPendingStripeSession(null);
+                    setPendingSquareSession(null);
                     setSubmitError(null);
                   }}
                   className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -854,9 +856,9 @@ export function SubscriptionGatewayModal({
 
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[#94A3B8]">
-                {gatewayMode === 'stripe'
-                  ? 'Live Stripe Hosted Checkout'
-                  : 'Direct Card Checkout · Instant In-App Verification'}
+                {gatewayMode === 'square'
+                  ? 'Live Square Hosted Checkout'
+                  : 'Square Sandbox Direct Card · Instant In-App Verification'}
               </p>
               {gatewayMode === 'sandbox' && (
                 <button
@@ -878,73 +880,73 @@ export function SubscriptionGatewayModal({
               </div>
             )}
 
-            {pendingStripeSession ? (
+            {pendingSquareSession ? (
               <div
-                data-testid="stripe-external-tab-panel"
+                data-testid="square-external-tab-panel"
                 className="p-5 rounded-xl card-metallic-featured space-y-4"
               >
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#80D8FF] text-[11px] font-extrabold uppercase tracking-wider">
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Stripe Checkout Session Ready</span>
+                    <span>Square Checkout Ready</span>
                   </div>
                   <h3 className="font-display font-extrabold text-base text-[#F4FAFF]">
-                    Complete Your {formatCurrency(pendingStripeSession.dueToday)} Payment on Stripe
+                    Complete Your {formatCurrency(pendingSquareSession.dueToday)} Payment on Square
                   </h3>
                   <p className="text-xs text-[#CBD5E1] leading-relaxed">
-                    For security, Stripe Hosted Checkout opens in its own full browser tab rather
-                    than inside an embedded frame. Click below to pay on Stripe — this window
+                    For security, Square Hosted Checkout opens in its own full browser tab rather
+                    than inside an embedded frame. Click below to pay on Square — this window
                     automatically detects your payment the moment you finish.
                   </p>
                 </div>
 
                 <a
-                  href={pendingStripeSession.checkoutUrl}
+                  href={pendingSquareSession.checkoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  data-testid="open-stripe-checkout-tab-btn"
+                  data-testid="open-square-checkout-tab-btn"
                   className="w-full py-3.5 px-5 btn-anodized text-sm flex items-center justify-center gap-2"
                 >
                   <Lock className="w-4 h-4" />
                   <span>
-                    Open Stripe Checkout ({formatCurrency(pendingStripeSession.dueToday)})
+                    Open Square Checkout ({formatCurrency(pendingSquareSession.dueToday)})
                   </span>
                   <ExternalLink className="w-4 h-4" />
                 </a>
 
-                {stripeStatusHint && (
+                {squareStatusHint && (
                   <p className="text-xs text-amber-200 bg-amber-950/50 border border-amber-400/40 rounded-lg px-3.5 py-2.5">
-                    {stripeStatusHint}
+                    {squareStatusHint}
                   </p>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
-                    data-testid="verify-stripe-session-btn"
-                    disabled={verifyingStripe}
+                    data-testid="verify-square-session-btn"
+                    disabled={verifyingSquare}
                     onClick={() =>
-                      void checkPendingStripeSession(pendingStripeSession.sessionId, true)
+                      void checkPendingSquareSession(pendingSquareSession.sessionId, true)
                     }
                     className="px-3.5 py-2 btn-steel text-xs inline-flex items-center gap-1.5 disabled:opacity-60"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 text-[#00E5FF] ${
-                        verifyingStripe ? 'animate-spin' : ''
+                        verifyingSquare ? 'animate-spin' : ''
                       }`}
                     />
                     <span>
-                      {verifyingStripe
-                        ? 'Checking Stripe...'
+                      {verifyingSquare
+                        ? 'Checking Square...'
                         : 'I Completed Payment — Verify Now'}
                     </span>
                   </button>
                   <button
                     type="button"
-                    data-testid="cancel-stripe-handoff-btn"
+                    data-testid="cancel-square-handoff-btn"
                     onClick={() => {
-                      setPendingStripeSession(null);
-                      setStripeStatusHint(null);
+                      setPendingSquareSession(null);
+                      setSquareStatusHint(null);
                     }}
                     className="px-3 py-2 text-xs font-semibold text-[#94A3B8] hover:text-[#F4FAFF] cursor-pointer"
                   >
@@ -1094,9 +1096,9 @@ export function SubscriptionGatewayModal({
                   <Lock className="w-4 h-4" />
                   <span>
                     {processing
-                      ? 'Preparing Secure Checkout...'
-                      : gatewayMode === 'stripe'
-                      ? `Pay with Stripe (${formatCurrency(dueToday)})`
+                      ? 'Preparing Secure Square Checkout...'
+                      : gatewayMode === 'square'
+                      ? `Pay with Square (${formatCurrency(dueToday)})`
                       : `Pay ${formatCurrency(dueToday)} & Activate`}
                   </span>
                 </button>

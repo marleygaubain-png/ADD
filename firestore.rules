@@ -159,7 +159,7 @@ service cloud.firestore {
         && data.billingEmail is string && data.billingEmail.size() >= 3 && data.billingEmail.size() <= 160
         && data.cardBrand is string && data.cardBrand.size() >= 1 && data.cardBrand.size() <= 30
         && data.cardLast4 is string && data.cardLast4.size() == 4 && data.cardLast4.matches('^[0-9]{4}$')
-        && data.gatewayMode in ['stripe', 'sandbox']
+        && data.gatewayMode in ['square', 'sandbox', 'stripe']
         && data.sessionRef is string && data.sessionRef.size() >= 1 && data.sessionRef.size() <= 120
         && data.nextBillingDate is string && data.nextBillingDate.size() >= 4 && data.nextBillingDate.size() <= 30
         && (!('contractStartDate' in data) || (data.contractStartDate is string && data.contractStartDate.size() <= 30))
@@ -186,7 +186,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 160
         && data.status in ['paid', 'refunded']
         && data.cardLast4 is string && data.cardLast4.size() == 4 && data.cardLast4.matches('^[0-9]{4}$')
-        && data.gatewayMode in ['stripe', 'sandbox']
+        && data.gatewayMode in ['square', 'sandbox', 'stripe']
         && data.createdAt is timestamp;
     }
 

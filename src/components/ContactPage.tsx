@@ -20,7 +20,7 @@ interface ContactPageProps {
 
 const CONTACT_TOPICS = [
   'Founding 10 Clients Website Build',
-  'Zero-Down Growth Plan ($150 + $149/mo)',
+  '12-Month Growth Plan ($150 Setup + $149/mo)',
   'Outright Build ($1,200) & Maintenance',
   'Day-One Add-Ons (3D Logo, QR Cards, SEO)',
   'Custom Quoting & Booking Engine Question',

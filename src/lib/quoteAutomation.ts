@@ -52,18 +52,18 @@ export function createDefaultEmailAutomationRules(nowLabel = 'Dec 15, 2026'): Em
       enabled: true,
       subjectTemplate: 'Your Custom Website Quote for {{businessName}} — Next Steps',
       bodyTemplate:
-        'Hi {{contactName}},\n\nHere are the custom quote details for {{businessName}}:\n• Plan: {{planName}}\n• Non-Refundable Initial Setup / Deposit + Add-Ons: {{setupTotal}}\n• Monthly Rate: {{monthlyTotal}}/mo\n• Website Maintenance: Flat $50/mo across the board (included all 12 months on Growth Plan; Month 1 free on Outright)\n• Domain URL Purchase: Included up to $50/year\n\nReply with any questions — once you are ready to move forward, I will send your Contract, Autopay & Client Portal Setup link.\n— Marley Aubain, ADD',
+        'Hi {{contactName}},\n\nHere are the custom quote details for {{businessName}}:\n• Plan: {{planName}}\n• Initial Setup / Deposit + Add-Ons: {{setupTotal}} (only the initial $150 setup fee and optional Priority Express upgrade, if selected, are non-refundable)\n• Monthly Rate: {{monthlyTotal}}/mo\n• Website Maintenance: Flat $50/mo across the board (included all 12 months on the 12-Month Growth Plan; Month 1 free on Outright)\n• Domain URL Purchase: Included up to $50/year\n\nReply with any questions — once you are ready to move forward, I will send your Contract, Square Autopay & Client Portal Setup link.\n— Marley Aubain, ADD',
       updatedAt: nowLabel,
     },
     {
       id: 'contract_esign',
       name: 'Contract, Autopay & Client Portal Login Invite',
       description:
-        'Sent once questions are answered so the client can sign their contract, add required autopay payment info, and create their Client Portal login.',
+        'Sent once questions are answered so the client can sign their contract, add required Square autopay payment info, and create their Client Portal login.',
       enabled: true,
       subjectTemplate: 'Action Required: Sign Contract, Set Up Autopay & Create Portal Login — {{businessName}}',
       bodyTemplate:
-        'Hi {{contactName}},\n\nWe are ready to get {{businessName}} officially onboarded! Please open your private onboarding link below to complete 3 quick steps and unlock your Client Portal login:\n\n1. Digitally sign your {{planName}} service contract ({{setupTotal}} initial down + {{monthlyTotal}}/mo).\n   • IMPORTANT: The initial $150 down payment (and any selected add-ons) is NON-REFUNDABLE.\n   • On the 12-Month Contract, canceling early requires paying the remaining contract balance in full. Once the 12-month contract completes, the $50/mo maintenance plan can be canceled anytime.\n2. Add your payment card for REQUIRED AUTOPAY.\n   • Your initial URL/domain purchase is INCLUDED (up to $50/year). You agree that this same payment method will also be used for future domain renewals and any third-party API billing setup.\n3. Create your private Client Portal login & password to track your live build queue position and build status.\n\nComplete Contract, Autopay & Login Setup here: {{contractUrl}}\n\n— Marley Aubain, Aubain Design and Digital (ADD)',
+        'Hi {{contactName}},\n\nWe are ready to get {{businessName}} officially onboarded! Please open your private onboarding link below to complete 3 quick steps and unlock your Client Portal login:\n\n1. Digitally sign your {{planName}} service contract ({{setupTotal}} initial due + {{monthlyTotal}}/mo).\n   • IMPORTANT: Only the initial $150 setup fee (and Priority Express turnaround, if selected) is NON-REFUNDABLE.\n   • On the 12-Month Contract, canceling early requires paying the remaining contract balance in full. Once the 12-month contract completes, the $50/mo maintenance plan can be canceled anytime.\n2. Add your payment card via Square for REQUIRED AUTOPAY.\n   • Your initial URL/domain purchase is INCLUDED (up to $50/year). You agree that this same payment method will also be used for future domain renewals and any third-party API billing setup.\n3. Create your private Client Portal login & password to track your live build queue position and build status.\n\nComplete Contract, Autopay & Login Setup here: {{contractUrl}}\n\n— Marley Aubain, Aubain Design and Digital (ADD)',
       updatedAt: nowLabel,
     },
     {
@@ -146,10 +146,10 @@ export function buildTwelveMonthContractTerms(params: {
     `Included Add-Ons / Deliverables: ${addonsLine}.`,
     `Project Scope Notes: ${scopeLine}`,
     ``,
-    `2. NON-REFUNDABLE INITIAL PAYMENT, AUTOPAY & 12-MONTH COMMITMENT`,
-    `• Initial Down Payment & Setup (${params.setupFee >= 150 ? 'includes initial $150.00 down' : 'setup'}): $${params.setupFee.toFixed(2)} — STRICTLY NON-REFUNDABLE upon agreement acceptance.`,
+    `2. INITIAL SETUP FEE, AUTOPAY & 12-MONTH COMMITMENT`,
+    `• Initial Amount Due at Onboarding: $${params.setupFee.toFixed(2)}. ONLY the initial $150.00 setup fee (and Priority Express turnaround, if selected) is NON-REFUNDABLE upon agreement acceptance.`,
     `• Monthly 12-Month Contract Fee: $${params.monthlyAmount.toFixed(2)}/month for 12 consecutive months (Total 12-Month Contract Value: $${fullContractTotal.toFixed(2)}).`,
-    `• REQUIRED AUTOPAY: Client authorizes Aubain Design and Digital to automatically charge the payment method placed on file each month on the billing cycle date.`,
+    `• REQUIRED AUTOPAY (SQUARE): Client authorizes Aubain Design and Digital to automatically charge the payment method placed on file via Square each month on the billing cycle date.`,
     `• Website Maintenance ($${MAINTENANCE_MONTHLY_RATE}/month value) including hosting, security updates, bug fixes, and routine edits is INCLUDED throughout all 12 contract months.`,
     ``,
     `3. EARLY CANCELLATION — FULL REMAINING CONTRACT BALANCE DUE`,
@@ -162,7 +162,7 @@ export function buildTwelveMonthContractTerms(params: {
     `Client's initial custom domain URL purchase is INCLUDED (not to exceed $${INCLUDED_DOMAIN_MAX_ANNUAL}.00/year). Client explicitly agrees that the same payment card provided for Autopay will also be used for future domain renewals and any required third-party API billing setup (such as Google Maps, SMS, or email API usage).`,
     ``,
     `6. DIGITAL SIGNATURE & PORTAL ACTIVATION`,
-    `By signing digitally, adding Autopay billing details, and creating a Client Portal login below, Client agrees to all terms above and unlocks Client Portal access to track build queue status and progress.`,
+    `By signing digitally, adding Square Autopay billing details, and creating a Client Portal login below, Client agrees to all terms above and unlocks Client Portal access to track build queue status and progress.`,
   ].join('\n');
 }
 
@@ -179,6 +179,7 @@ export function buildOutrightContractTerms(params: {
   const scopeLine = params.scopeSummary?.trim()
     ? params.scopeSummary.trim()
     : 'Custom quoting & booking website engineered by Aubain Design and Digital (ADD).';
+  const hasPriorityExpress = params.addonNames.some((n) => /priority/i.test(n));
 
   return [
     `OUTRIGHT CUSTOM WEBSITE BUILD AGREEMENT`,
@@ -191,10 +192,13 @@ export function buildOutrightContractTerms(params: {
     `Included Add-Ons / Deliverables: ${addonsLine}.`,
     `Project Scope Notes: ${scopeLine}`,
     ``,
-    `2. NON-REFUNDABLE DEPOSIT & AUTOPAY AUTHORIZATION`,
-    `• Initial Deposit & Add-Ons Due at Kickoff: $${params.setupFee.toFixed(2)} — STRICTLY NON-REFUNDABLE once build onboarding starts.`,
+    `2. KICKOFF DEPOSIT, REFUND POLICY & SQUARE AUTOPAY AUTHORIZATION`,
+    `• Initial Kickoff Deposit & Selected Add-Ons: $${params.setupFee.toFixed(2)} due at kickoff, with remaining build balance due at launch.`,
+    hasPriorityExpress
+      ? `• Refund Policy: Priority Express turnaround (+$150.00) is NON-REFUNDABLE once selected. The 50% launch deposit and other standard add-ons are not subject to the non-refundable setup fee rule.`
+      : `• Refund Policy: Only the initial $150 setup fee (on the 12-Month Growth Plan) and Priority Express turnaround (if selected) are non-refundable.`,
     `• Month 1 after launch includes FREE bug fixes and adjustments.`,
-    `• Optional ongoing Website Maintenance is flat $${MAINTENANCE_MONTHLY_RATE}/month via Autopay and may be canceled at any time with zero lock-in.`,
+    `• Optional ongoing Website Maintenance is flat $${MAINTENANCE_MONTHLY_RATE}/month via Square Autopay and may be canceled at any time with zero lock-in.`,
     ``,
     `3. INCLUDED DOMAIN PURCHASE (UP TO $${INCLUDED_DOMAIN_MAX_ANNUAL}/YR) & API BILLING`,
     `Client's initial custom domain URL purchase is INCLUDED (not to exceed $${INCLUDED_DOMAIN_MAX_ANNUAL}.00/year). Client agrees that the same payment card provided below will be used for any domain renewals and third-party API billing setup.`,
@@ -248,7 +252,7 @@ export function validateClientOnboardingSubmission(input: {
     return {
       valid: false,
       error:
-        'Please confirm mandatory Autopay, the non-refundable initial down payment, and full-balance early cancellation terms.',
+        'Please confirm mandatory Square Autopay, the refund policy (initial $150 setup fee and Priority Express, if selected, are non-refundable), and full-balance early cancellation terms.',
     };
   }
 

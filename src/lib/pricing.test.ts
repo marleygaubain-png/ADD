@@ -195,7 +195,7 @@ test('getTimeSlotsForBlockDuration returns structured 1-hour and 2-hour blocks w
   assert.ok(twoHour.some((s) => s.time.includes('10:00 AM – 12:00 PM')));
 });
 
-test('validateCardNumberLuhn and detectCardBrand validate standard Stripe test cards', () => {
+test('validateCardNumberLuhn and detectCardBrand validate standard Square test cards', () => {
   assert.equal(validateCardNumberLuhn('4242 4242 4242 4242'), true);
   assert.equal(detectCardBrand('4242 4242 4242 4242'), 'Visa');
   assert.equal(validateCardNumberLuhn('5555 5555 5555 4444'), true);
@@ -276,7 +276,7 @@ test('computeDashboardMetrics aggregates client-only revenue, locked slots, comp
   const sub: SubscriptionRecord = {
     ownerId: 'u1',
     planId: 'growth_plan',
-    planName: 'Zero-Down Growth Plan',
+    planName: '12-Month Growth Plan',
     status: 'active',
     setupFee: 150,
     monthlyAmount: 149,

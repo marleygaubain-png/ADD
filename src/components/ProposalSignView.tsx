@@ -21,9 +21,9 @@ import { INCLUDED_DOMAIN_MAX_ANNUAL } from '../lib/contract';
 import { MAINTENANCE_MONTHLY_RATE, PACKAGE_ADDONS_MAP, PLANS, formatCurrency } from '../lib/pricing';
 import {
   detectEmbeddedIframe,
-  isTrustedStripeCheckoutUrl,
-  shouldUseExternalTabForStripe,
-} from '../lib/stripeHandoff';
+  isTrustedSquareCheckoutUrl,
+  shouldUseExternalTabForSquare,
+} from '../lib/squareHandoff';
 import type { AddonId, ClientPortalSnapshot, DigitalContract, PlanId } from '../types';
 
 interface SanitizedProposal {
@@ -82,14 +82,14 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
   const [signError, setSignError] = useState<string | null>(null);
   const [hasDrawn, setHasDrawn] = useState(false);
 
-  const [serverStripeAvailable, setServerStripeAvailable] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'stripe'>('card');
-  const [pendingStripeSession, setPendingStripeSession] = useState<{
+  const [serverSquareAvailable, setServerSquareAvailable] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'square'>('card');
+  const [pendingSquareSession, setPendingSquareSession] = useState<{
     checkoutUrl: string;
     sessionId: string;
   } | null>(null);
-  const [verifyingStripe, setVerifyingStripe] = useState(false);
-  const [stripeHint, setStripeHint] = useState<string | null>(null);
+  const [verifyingSquare, setVerifyingSquare] = useState(false);
+  const [squareHint, setSquareHint] = useState<string | null>(null);
 
   const [unlockedAuth, setUnlockedAuth] = useState<{
     clientToken: string;
@@ -122,14 +122,14 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
     }
   };
 
-  const checkPendingStripeOnboarding = async (sessionId: string, manual = false) => {
+  const checkPendingSquareOnboarding = async (sessionId: string, manual = false) => {
     if (!sessionId) return;
     if (manual) {
-      setVerifyingStripe(true);
-      setStripeHint(null);
+      setVerifyingSquare(true);
+      setSquareHint(null);
     }
     try {
-      const res = await fetch(`/api/proposals/${encodeURIComponent(token)}/complete-stripe`, {
+      const res = await fetch(`/api/proposals/${encodeURIComponent(token)}/complete-square`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId }),
@@ -138,7 +138,7 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
       if (res.ok && data?.verified && data.contract) {
         setContract(data.contract);
         setProposal((prev) => (prev ? { ...prev, status: 'contract_signed' } : prev));
-        setPendingStripeSession(null);
+        setPendingSquareSession(null);
         if (data.clientToken && data.portalSnapshot) {
           setUnlockedAuth({
             clientToken: data.clientToken,
@@ -148,17 +148,17 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
         return;
       }
       if (manual) {
-        setStripeHint(
-          'Waiting for Stripe payment confirmation — complete checkout in the Stripe tab, then click Verify again.'
+        setSquareHint(
+          'Waiting for Square payment confirmation — complete checkout in the Square tab, then click Verify again.'
         );
       }
     } catch {
       if (manual) {
-        setStripeHint('Unable to check Stripe payment status right now. Try again in a moment.');
+        setSquareHint('Unable to check Square payment status right now. Try again in a moment.');
       }
     } finally {
       if (manual) {
-        setVerifyingStripe(false);
+        setVerifyingSquare(false);
       }
     }
   };
@@ -168,26 +168,26 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
     fetch('/api/checkout/config')
       .then((r) => r.json())
       .then((data) => {
-        if (data?.mode === 'stripe') {
-          setServerStripeAvailable(true);
+        if (data?.mode === 'square') {
+          setServerSquareAvailable(true);
         }
       })
       .catch(() => {});
 
     const params = new URLSearchParams(window.location.search);
     const returnedSessionId = params.get('session_id');
-    if (params.get('proposal_stripe') === 'success' && returnedSessionId) {
-      void checkPendingStripeOnboarding(returnedSessionId, true);
+    if (params.get('proposal_square') === 'success' && returnedSessionId) {
+      void checkPendingSquareOnboarding(returnedSessionId, true);
     }
   }, [token]);
 
   useEffect(() => {
-    if (!pendingStripeSession?.sessionId) return;
+    if (!pendingSquareSession?.sessionId) return;
     const timer = window.setInterval(() => {
-      void checkPendingStripeOnboarding(pendingStripeSession.sessionId, false);
+      void checkPendingSquareOnboarding(pendingSquareSession.sessionId, false);
     }, 2800);
     return () => window.clearInterval(timer);
-  }, [pendingStripeSession?.sessionId, token]);
+  }, [pendingSquareSession?.sessionId, token]);
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -271,7 +271,9 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
       return;
     }
     if (!agreedToAutopayAndNonRefundable) {
-      setSignError('Confirm required Autopay enrollment and the non-refundable initial down payment.');
+      setSignError(
+        'Confirm required Square Autopay enrollment and the refund policy (initial $150 setup fee and Priority Express, if selected, are non-refundable).'
+      );
       return;
     }
     if (!agreedToDomainAndApiBilling) {
@@ -296,9 +298,9 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
 
     setSigning(true);
     try {
-      if (paymentMethod === 'stripe' && serverStripeAvailable) {
+      if (paymentMethod === 'square' && serverSquareAvailable) {
         const res = await fetch(
-          `/api/proposals/${encodeURIComponent(token)}/create-stripe-session`,
+          `/api/proposals/${encodeURIComponent(token)}/create-square-session`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -316,19 +318,19 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
         );
         const data = await res.json();
         if (!res.ok) {
-          setSignError(data.error || 'Unable to start Stripe Checkout.');
+          setSignError(data.error || 'Unable to start Square Checkout.');
           return;
         }
-        if (!isTrustedStripeCheckoutUrl(data.checkoutUrl)) {
-          setSignError('Received an invalid Stripe Checkout URL.');
+        if (!isTrustedSquareCheckoutUrl(data.checkoutUrl)) {
+          setSignError('Received an invalid Square Checkout URL.');
           return;
         }
-        if (shouldUseExternalTabForStripe(detectEmbeddedIframe())) {
-          setPendingStripeSession({
+        if (shouldUseExternalTabForSquare(detectEmbeddedIframe())) {
+          setPendingSquareSession({
             checkoutUrl: data.checkoutUrl,
             sessionId: data.sessionId,
           });
-          setStripeHint(null);
+          setSquareHint(null);
           return;
         }
         window.location.assign(data.checkoutUrl);
@@ -377,6 +379,9 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
   const isTwelveMonth = effectivePlanId === 'growth_plan';
   const setupAmount = contract?.setupFee ?? proposal?.quotedSetup ?? 150;
   const monthlyAmount = contract?.monthlyAmount ?? proposal?.quotedMonthly ?? 149;
+  const hasPriorityExpress = (contract?.selectedAddons || proposal?.selectedAddons || []).includes(
+    'priority_turnaround'
+  );
 
   return (
     <div className="min-h-screen bg-[#F4F7FB] text-[#070B14] py-10 px-4 sm:px-6">
@@ -459,12 +464,20 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                 <div className="p-6 sm:p-8 space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                      <p className="text-xs text-slate-500">Non-Refundable Initial Setup</p>
+                      <p className="text-xs text-slate-500">
+                        {isTwelveMonth ? 'Initial Setup & Selected Add-Ons' : '50% Launch Deposit & Add-Ons'}
+                      </p>
                       <p className="text-2xl font-mono font-extrabold text-[#070B14] mt-1">
                         {formatCurrency(setupAmount)}
                       </p>
                       <p className="text-[11px] text-amber-700 font-semibold mt-0.5">
-                        Non-refundable down payment
+                        {isTwelveMonth
+                          ? hasPriorityExpress
+                            ? '$150 setup fee & Priority Express are non-refundable'
+                            : 'Only the initial $150 setup fee is non-refundable'
+                          : hasPriorityExpress
+                          ? 'Priority Express (+$150) is non-refundable'
+                          : '50% at kickoff, 50% at launch'}
                       </p>
                     </div>
                     <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
@@ -605,11 +618,22 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                       <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                       <div>
                         <p className="font-extrabold text-amber-950">
-                          Non-Refundable Initial Down Payment ({formatCurrency(contract.setupFee)})
+                          {isTwelveMonth
+                            ? hasPriorityExpress
+                              ? 'Non-Refundable Items: $150 Setup Fee + Priority Express'
+                              : 'Non-Refundable Initial $150 Setup Fee'
+                            : hasPriorityExpress
+                            ? 'Non-Refundable Item: Priority Express (+$150)'
+                            : 'Kickoff Deposit & Refund Policy'}
                         </p>
                         <p className="text-amber-900/80 mt-0.5 leading-relaxed">
-                          The initial {formatCurrency(contract.setupFee)} setup/down payment is
-                          strictly non-refundable upon contract signature and reserves your slot.
+                          {isTwelveMonth
+                            ? hasPriorityExpress
+                              ? 'Only the initial $150.00 setup fee and Priority Express turnaround (+$150.00) are non-refundable upon contract signature.'
+                              : 'Only the initial $150.00 setup fee (and Priority Express, if selected) is non-refundable upon contract signature.'
+                            : hasPriorityExpress
+                            ? 'Priority Express turnaround (+$150.00) is non-refundable once selected. Your 50% launch deposit and other standard add-ons are not marked non-refundable.'
+                            : 'Only the initial $150 setup fee (on the 12-Month Growth Plan) and Priority Express turnaround (if selected) are non-refundable.'}
                         </p>
                       </div>
                     </div>
@@ -797,7 +821,7 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                         </div>
                       </div>
 
-                      {/* STEP 2: Required Autopay Card or Stripe Checkout */}
+                      {/* STEP 2: Required Square Autopay Card or Square Hosted Checkout */}
                       <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
@@ -806,11 +830,12 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                             </span>
                             <div>
                               <h3 className="text-sm font-extrabold text-[#070B14]">
-                                Required Autopay Payment Information
+                                Required Square Autopay Payment Information
                               </h3>
                               <p className="text-[11px] text-slate-500">
-                                Charges non-refundable {formatCurrency(contract.setupFee)} setup now,
-                                activates Autopay, and covers future domain renewals &amp; API billing.
+                                Charges {formatCurrency(contract.setupFee)} due at onboarding via
+                                Square, activates Autopay, and covers future domain renewals &amp;
+                                API billing.
                               </p>
                             </div>
                           </div>
@@ -826,7 +851,7 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                           )}
                         </div>
 
-                        {serverStripeAvailable && (
+                        {serverSquareAvailable && (
                           <div
                             role="tablist"
                             aria-label="Autopay Method"
@@ -839,7 +864,7 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                               aria-selected={paymentMethod === 'card'}
                               onClick={() => {
                                 setPaymentMethod('card');
-                                setPendingStripeSession(null);
+                                setPendingSquareSession(null);
                                 setSignError(null);
                               }}
                               className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -854,34 +879,34 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                             <button
                               type="button"
                               role="tab"
-                              data-testid="onboarding-method-stripe"
-                              aria-selected={paymentMethod === 'stripe'}
+                              data-testid="onboarding-method-square"
+                              aria-selected={paymentMethod === 'square'}
                               onClick={() => {
-                                setPaymentMethod('stripe');
+                                setPaymentMethod('square');
                                 setSignError(null);
                               }}
                               className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                                paymentMethod === 'stripe'
+                                paymentMethod === 'square'
                                   ? 'bg-[#070B14] text-white'
                                   : 'text-slate-600 hover:text-[#070B14]'
                               }`}
                             >
                               <Lock className="w-3.5 h-3.5 text-[#38BDF8]" />
-                              <span>Pay &amp; Enroll Autopay with Stripe</span>
+                              <span>Pay &amp; Enroll Autopay with Square</span>
                             </button>
                           </div>
                         )}
 
-                        {paymentMethod === 'stripe' && serverStripeAvailable ? (
+                        {paymentMethod === 'square' && serverSquareAvailable ? (
                           <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-slate-700 space-y-1.5">
                             <p className="font-extrabold text-[#070B14] flex items-center gap-1.5">
                               <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
-                              <span>Live Stripe Hosted Checkout &amp; Autopay Enrollment</span>
+                              <span>Live Square Hosted Checkout &amp; Autopay Enrollment</span>
                             </p>
                             <p className="leading-relaxed">
                               Complete Step 1 (Signature), Step 3 (Portal Login), and the 3 checkboxes
-                              below, then click <strong>Sign &amp; Pay with Stripe</strong> to open
-                              your secure Stripe payment page.
+                              below, then click <strong>Sign &amp; Pay with Square</strong> to open
+                              your secure Square payment page.
                             </p>
                           </div>
                         ) : (
@@ -1039,10 +1064,10 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                             className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
                           />
                           <span className="text-xs text-slate-700 leading-relaxed">
-                            <strong>Required Autopay &amp; Non-Refundable Initial Down:</strong> I
-                            authorize automatic recurring billing (Autopay) on my payment card above
-                            and acknowledge that the initial {formatCurrency(contract.setupFee)} down
-                            payment is strictly non-refundable.
+                            <strong>Required Square Autopay &amp; Refund Policy:</strong> I authorize
+                            automatic recurring billing (Autopay) via Square on my payment card above
+                            and acknowledge that ONLY the initial $150.00 setup fee (and Priority
+                            Express turnaround, if selected) is non-refundable.
                           </span>
                         </label>
 
@@ -1067,55 +1092,55 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                         </label>
                       </div>
 
-                      {pendingStripeSession ? (
+                      {pendingSquareSession ? (
                         <div
-                          data-testid="onboarding-stripe-handoff-panel"
+                          data-testid="onboarding-square-handoff-panel"
                           className="p-5 rounded-2xl bg-blue-50 border-2 border-[#2563EB] space-y-4"
                         >
                           <div className="space-y-1">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-100 text-[#1D4ED8] text-[11px] font-extrabold uppercase tracking-wider">
                               <ShieldCheck className="w-3.5 h-3.5" />
-                              Stripe Checkout Session Ready
+                              Square Checkout Ready
                             </span>
                             <h4 className="font-display font-extrabold text-base text-[#070B14]">
-                              Finish Your {formatCurrency(contract.setupFee)} Setup &amp; Autopay Enrollment on Stripe
+                              Finish Your {formatCurrency(contract.setupFee)} Setup &amp; Autopay Enrollment on Square
                             </h4>
                             <p className="text-xs text-slate-700 leading-relaxed">
-                              Stripe Hosted Checkout opens in its own full browser tab so it never
+                              Square Hosted Checkout opens in its own full browser tab so it never
                               gets blocked inside an embedded preview frame. Click below to pay on
-                              Stripe — this page automatically unlocks your Client Portal as soon as
-                              Stripe confirms payment.
+                              Square — this page automatically unlocks your Client Portal as soon as
+                              Square confirms payment.
                             </p>
                           </div>
 
                           <a
-                            href={pendingStripeSession.checkoutUrl}
+                            href={pendingSquareSession.checkoutUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            data-testid="onboarding-open-stripe-tab-btn"
+                            data-testid="onboarding-open-square-tab-btn"
                             className="w-full py-3.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-extrabold transition-colors flex items-center justify-center gap-2 shadow-sm"
                           >
                             <Lock className="w-4 h-4" />
                             <span>
-                              Open Stripe Checkout ({formatCurrency(contract.setupFee)} + Autopay)
+                              Open Square Checkout ({formatCurrency(contract.setupFee)} + Autopay)
                             </span>
                             <ExternalLink className="w-4 h-4" />
                           </a>
 
-                          {stripeHint && (
+                          {squareHint && (
                             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
-                              {stripeHint}
+                              {squareHint}
                             </p>
                           )}
 
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <button
                               type="button"
-                              data-testid="onboarding-verify-stripe-btn"
-                              disabled={verifyingStripe}
+                              data-testid="onboarding-verify-square-btn"
+                              disabled={verifyingSquare}
                               onClick={() =>
-                                void checkPendingStripeOnboarding(
-                                  pendingStripeSession.sessionId,
+                                void checkPendingSquareOnboarding(
+                                  pendingSquareSession.sessionId,
                                   true
                                 )
                               }
@@ -1123,20 +1148,20 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                             >
                               <RefreshCw
                                 className={`w-3.5 h-3.5 text-[#2563EB] ${
-                                  verifyingStripe ? 'animate-spin' : ''
+                                  verifyingSquare ? 'animate-spin' : ''
                                 }`}
                               />
                               <span>
-                                {verifyingStripe
-                                  ? 'Checking Stripe...'
-                                  : 'I Completed Stripe Payment — Verify & Unlock Portal'}
+                                {verifyingSquare
+                                  ? 'Checking Square...'
+                                  : 'I Completed Square Payment — Verify & Unlock Portal'}
                               </span>
                             </button>
                             <button
                               type="button"
                               onClick={() => {
-                                setPendingStripeSession(null);
-                                setStripeHint(null);
+                                setPendingSquareSession(null);
+                                setSquareHint(null);
                               }}
                               className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-[#070B14] cursor-pointer"
                             >
@@ -1158,9 +1183,9 @@ export const ProposalSignView: React.FC<ProposalSignViewProps> = ({
                           >
                             <Sparkles className="w-4 h-4" />
                             {signing
-                              ? 'Preparing Secure Setup...'
-                              : paymentMethod === 'stripe' && serverStripeAvailable
-                              ? `Sign Contract & Pay with Stripe (${formatCurrency(
+                              ? 'Preparing Secure Square Setup...'
+                              : paymentMethod === 'square' && serverSquareAvailable
+                              ? `Sign Contract & Pay with Square (${formatCurrency(
                                   contract.setupFee
                                 )})`
                               : 'Sign Contract, Enable Autopay & Unlock Portal'}

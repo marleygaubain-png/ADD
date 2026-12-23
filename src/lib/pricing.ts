@@ -106,14 +106,14 @@ export const PACKAGE_ADDONS: PackageAddon[] = [
   },
   {
     id: 'priority_turnaround',
-    name: 'Priority Turnaround Build',
-    shortName: 'Priority (< 2 Wks)',
+    name: 'Priority Express Turnaround Build',
+    shortName: 'Priority Express (< 2 Wks)',
     category: 'Launch Speed',
     price: PRIORITY_TURNAROUND_FEE,
     fullPrice: computeFullPriceFromSale(PRIORITY_TURNAROUND_FEE),
     description:
-      'Jump ahead of our standard 2-week build queue with dedicated front-of-line engineering for faster launch.',
-    deliverable: 'Expedited < 2-Week Queue',
+      'Jump ahead of our standard 2-week build queue with dedicated front-of-line engineering for faster launch. Non-refundable once selected.',
+    deliverable: 'Expedited < 2-Week Queue (Non-Refundable)',
   },
 ];
 
@@ -223,18 +223,18 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
   },
   growth_plan: {
     id: 'growth_plan',
-    name: 'Zero-Down Growth Plan',
+    name: '12-Month Growth Plan',
     audience: '25% OFF Launch Sale · Code LAUNCH10 · 12-Month Contract',
     tagline:
-      'Launch for $150 upfront (Reg. $200) and $149/mo (Reg. $199/mo) on a 12-month contract with $50/mo maintenance included—then $50/mo until canceled.',
+      'Launch with a $150 upfront setup fee (Reg. $200) and $149/mo (Reg. $199/mo) on a 12-month contract with $50/mo maintenance included—then $50/mo until canceled.',
     setupLabel:
-      '$150 one-time setup fee today (Reg. $200) + $149/mo (Reg. $199/mo · 12-mo contract, maintenance included) → $50/mo after',
+      '$150 non-refundable setup fee today (Reg. $200) + $149/mo (Reg. $199/mo · 12-mo contract, maintenance included) → $50/mo after',
     dueTodayAmount: 150,
     fullDueTodayAmount: 200,
     monthlyAmount: 149,
     fullMonthlyAmount: 199,
     billingCadence: '$150 setup + $149/mo · 12-Month Contract (Reg. $199/mo) → $50/mo',
-    turnaroundNote: '2-week standard turnaround (Priority Express +$150)',
+    turnaroundNote: '2-week standard turnaround (Priority Express +$150, non-refundable)',
     termNote: '25% OFF with code LAUNCH10 · 12-month contract (maintenance included) → $50/mo after',
     badgeText: 'ON SALE · 25% OFF · Most Popular',
     features: [
@@ -242,7 +242,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       'Private client account with contract countdown, delivered brand assets & direct ADD support',
       'Website maintenance ($50/mo value) INCLUDED for all 12 contract months',
       'After Month 12, maintenance continues at the flat $50/mo rate until canceled',
-      '2-week standard build turnaround (upgrade to Priority Express for +$150)',
+      '2-week standard build turnaround (upgrade to Priority Express for +$150, non-refundable)',
       'Flexible option to buy out your codebase outright anytime',
     ],
     ctaLabel: 'Subscribe & Launch ($150 Setup · 25% OFF)',

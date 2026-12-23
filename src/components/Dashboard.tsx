@@ -1149,10 +1149,10 @@ export function Dashboard({
                       <div className="flex items-start gap-2">
                         <CreditCard className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
                         <div>
-                          <p className="font-extrabold text-[#070B14]">Required Autopay Active</p>
+                          <p className="font-extrabold text-[#070B14]">Required Square Autopay Active</p>
                           <p className="text-slate-600 mt-0.5">
-                            {subscription.cardBrand} •••• {subscription.cardLast4} · Initial{' '}
-                            {formatCurrency(subscription.setupFee)} down is non-refundable.
+                            {subscription.cardBrand} •••• {subscription.cardLast4} · Only the initial
+                            $150 setup fee (and Priority Express, if selected) is non-refundable.
                           </p>
                         </div>
                       </div>

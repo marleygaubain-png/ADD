@@ -140,7 +140,7 @@
         "billingEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "cardBrand": { "type": "string", "maxLength": 30 },
         "cardLast4": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{4}$" },
-        "gatewayMode": { "type": "string", "enum": ["stripe", "sandbox"] },
+        "gatewayMode": { "type": "string", "enum": ["square", "sandbox", "stripe"] },
         "sessionRef": { "type": "string", "maxLength": 120 },
         "nextBillingDate": { "type": "string", "maxLength": 30 },
         "contractStartDate": { "type": "string", "maxLength": 30 },
@@ -183,7 +183,7 @@
         "description": { "type": "string", "maxLength": 160 },
         "status": { "type": "string", "enum": ["paid", "refunded"] },
         "cardLast4": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{4}$" },
-        "gatewayMode": { "type": "string", "enum": ["stripe", "sandbox"] },
+        "gatewayMode": { "type": "string", "enum": ["square", "sandbox", "stripe"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [

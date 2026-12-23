@@ -60,7 +60,7 @@ export function isHomepageHash(hash: string): boolean {
 
 /**
  * Routes where the cinematic intro overlay must NOT appear so private portals,
- * client contract signing links, Stripe return callbacks, and automated deep links
+ * client contract signing links, Square return callbacks, and automated deep links
  * open immediately without interruption.
  */
 export function isIntroBypassRoute(hash: string, search: string): boolean {
