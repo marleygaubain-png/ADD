@@ -8,11 +8,14 @@ import {
   CreditCard,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSignature,
   FolderUp,
   Gift,
   Globe,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -49,7 +52,8 @@ import {
   INCLUDED_DOMAIN_MAX_ANNUAL,
   getBuildStageDisplay,
 } from '../lib/contract';
-import { BusinessSiteWorkspace } from './BusinessSiteWorkspace';
+import { BusinessSiteWorkspace, type WorkspaceSubTab } from './BusinessSiteWorkspace';
+import { normalizeSafeHttpUrl, validatePortalLoginCredentials } from '../lib/businessPortal';
 import type {
   AddonId,
   AgencyClient,
@@ -151,9 +155,11 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
 
   // Selected individual Business Site Workspace (null = list view)
   const [activeBusinessId, setActiveBusinessId] = useState<string | null>(null);
+  const [workspaceInitialTab, setWorkspaceInitialTab] = useState<WorkspaceSubTab>('content');
 
-  // Add Business modal state
+  // Add Business / Built Website modal state
   const [showAddClient, setShowAddClient] = useState(false);
+  const [cliIsBuiltWebsite, setCliIsBuiltWebsite] = useState(true);
   const [cliBiz, setCliBiz] = useState('');
   const [cliContactName, setCliContactName] = useState('');
   const [cliEmail, setCliEmail] = useState('');
@@ -161,9 +167,18 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
   const [cliTrade, setCliTrade] = useState(BUSINESS_TYPE_OPTIONS[0]);
   const [cliCity, setCliCity] = useState('');
   const [cliDomain, setCliDomain] = useState('');
-  const [cliPlan, setCliPlan] = useState<PlanId>('growth_plan');
+  const [cliExternalPortalUrl, setCliExternalPortalUrl] = useState('');
+  const [cliPlan, setCliPlan] = useState<PlanId>('outright_build');
   const [cliAddons, setCliAddons] = useState<AddonId[]>([]);
   const [cliNotes, setCliNotes] = useState('');
+  const [cliCreatePortalLogin, setCliCreatePortalLogin] = useState(true);
+  const [cliPortalEmail, setCliPortalEmail] = useState('');
+  const [cliPortalPassword, setCliPortalPassword] = useState('');
+  const [cliPortalConfirmPassword, setCliPortalConfirmPassword] = useState('');
+  const [cliShowPassword, setCliShowPassword] = useState(false);
+  const [cliShowInShowcase, setCliShowInShowcase] = useState(true);
+  const [cliShowcaseSummary, setCliShowcaseSummary] = useState('');
+  const [cliShowcaseHighlights, setCliShowcaseHighlights] = useState('');
   const [cliError, setCliError] = useState<string | null>(null);
 
   // Leads, Quoting & Auto-Emailers state
@@ -367,6 +382,33 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
       setCliError('Business name and base city are required.');
       return;
     }
+    const websiteInput = cliDomain.trim();
+    if (cliIsBuiltWebsite && !websiteInput) {
+      setCliError('Enter the live website URL or domain for the website you built.');
+      return;
+    }
+    if (websiteInput && !normalizeSafeHttpUrl(websiteInput)) {
+      setCliError('Enter a valid website URL or domain (e.g., https://yourwebsite.com).');
+      return;
+    }
+    if (cliExternalPortalUrl.trim() && !normalizeSafeHttpUrl(cliExternalPortalUrl)) {
+      setCliError('External Site Portal URL must be a valid http:// or https:// link.');
+      return;
+    }
+
+    const portalLoginEmailToSend = (cliPortalEmail.trim() || cliEmail.trim()).toLowerCase();
+    if (cliCreatePortalLogin) {
+      const check = validatePortalLoginCredentials({
+        email: portalLoginEmailToSend,
+        password: cliPortalPassword,
+        confirmPassword: cliPortalConfirmPassword,
+      });
+      if (!check.ok) {
+        setCliError(check.error);
+        return;
+      }
+    }
+
     const res = await fetch('/api/owner/clients', {
       method: 'POST',
       headers: {
@@ -376,14 +418,24 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
       body: JSON.stringify({
         businessName: cliBiz.trim(),
         contactName: cliContactName.trim(),
-        email: cliEmail.trim(),
+        email: cliEmail.trim() || portalLoginEmailToSend,
         phoneNumber: cliPhone.trim(),
         trade: cliTrade,
         city: cliCity.trim(),
-        domain: cliDomain.trim(),
+        websiteUrl: websiteInput,
+        domain: websiteInput,
+        externalPortalUrl: cliExternalPortalUrl.trim(),
+        isBuiltWebsite: cliIsBuiltWebsite,
+        showInShowcase: cliShowInShowcase && Boolean(websiteInput),
+        showcaseSummary: cliShowcaseSummary.trim(),
+        showcaseHighlights: cliShowcaseHighlights,
+        createPortalLogin: cliCreatePortalLogin,
+        portalLoginEmail: portalLoginEmailToSend,
+        portalPassword: cliCreatePortalLogin ? cliPortalPassword : '',
+        portalAccessUnlocked: cliCreatePortalLogin,
         planId: cliPlan,
         selectedAddons: cliAddons,
-        contact: cliPhone.trim() || cliEmail.trim(),
+        contact: cliPhone.trim() || cliEmail.trim() || portalLoginEmailToSend,
         notes: cliNotes.trim(),
       }),
     });
@@ -399,12 +451,25 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
     setCliPhone('');
     setCliCity('');
     setCliDomain('');
+    setCliExternalPortalUrl('');
     setCliAddons([]);
     setCliNotes('');
+    setCliPortalEmail('');
+    setCliPortalPassword('');
+    setCliPortalConfirmPassword('');
+    setCliShowcaseSummary('');
+    setCliShowcaseHighlights('');
     await fetchOverview(token);
     setActiveTab('clients');
+    setWorkspaceInitialTab('portal_access');
     setActiveBusinessId(data.client.id);
-    showNotice(`Created business portal for ${data.client.businessName} (${data.client.referralCode}).`);
+    showNotice(
+      `Added ${data.client.businessName} (${data.client.domain})${
+        data.client.hasPortalPassword
+          ? ` with Client Portal login (${data.client.portalLoginEmail})`
+          : ''
+      }${data.client.showInShowcase ? ' & published to Case Studies showcase.' : '.'}`
+    );
   };
 
   const handleUpdateClientStatus = async (id: string, status: ClientBuildStatus) => {
@@ -1103,12 +1168,27 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                     data-testid="open-skiptheshop-portal-btn"
                     onClick={() => {
                       setActiveTab('clients');
+                      setWorkspaceInitialTab('content');
                       setActiveBusinessId('cli_skiptheshop');
                     }}
                     className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-bold cursor-pointer"
                   >
                     Open Skip The Shop Site Portal
                     <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="overview-add-built-site-btn"
+                    onClick={() => {
+                      setCliIsBuiltWebsite(true);
+                      setCliShowInShowcase(true);
+                      setCliCreatePortalLogin(true);
+                      setShowAddClient(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Website &amp; Portal Login
                   </button>
                   <button
                     type="button"
@@ -1194,17 +1274,32 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                             {c.domain} · {c.city} · {formatCurrency(c.monthlyMrr)}/mo
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTab('clients');
-                            setActiveBusinessId(c.id);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-                        >
-                          Open Portal
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('clients');
+                              setWorkspaceInitialTab('portal_access');
+                              setActiveBusinessId(c.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:border-[#2563EB] text-[#070B14] text-xs font-bold cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-[#2563EB]" />
+                            {c.hasPortalPassword ? 'Login' : 'Set Login'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('clients');
+                              setWorkspaceInitialTab('content');
+                              setActiveBusinessId(c.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Open Portal
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1304,6 +1399,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                       ctr.id === activeBusiness.contractId || ctr.clientId === activeBusiness.id
                   ) || null
                 }
+                initialSubTab={workspaceInitialTab}
                 onBack={() => setActiveBusinessId(null)}
                 onRefresh={() => fetchOverview(token)}
                 onBanner={showNotice}
@@ -1386,15 +1482,46 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                                   {stageInfo.label}
                                 </span>
                               </div>
-                              <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
-                                <Globe className="w-3.5 h-3.5 text-[#2563EB]" />
-                                {client.domain} · {client.city}
+                              <p className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Globe className="w-3.5 h-3.5 text-[#2563EB]" />
+                                  {client.domain} · {client.city}
+                                </span>
+                                {normalizeSafeHttpUrl(client.websiteUrl || client.domain) && (
+                                  <a
+                                    href={normalizeSafeHttpUrl(client.websiteUrl || client.domain)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 font-bold text-[#2563EB] hover:underline"
+                                  >
+                                    Visit Site
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
                               </p>
                             </div>
                           </div>
 
-                          {/* Onboarding & Autopay Badges */}
+                          {/* Onboarding, Portal Login & Showcase Badges */}
                           <div className="flex flex-wrap gap-1.5 text-[11px]">
+                            <span
+                              data-testid={`portal-login-badge-${client.id}`}
+                              className={`px-2 py-0.5 rounded-lg border font-semibold inline-flex items-center gap-1 ${
+                                client.hasPortalPassword
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              {client.hasPortalPassword
+                                ? `Login Ready (${client.portalLoginEmail})`
+                                : 'No Portal Password Set'}
+                            </span>
+                            {client.showInShowcase && (
+                              <span className="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 font-semibold">
+                                Featured on Showcase
+                              </span>
+                            )}
                             <span
                               className={`px-2 py-0.5 rounded-lg border font-semibold ${
                                 client.contractStatus === 'signed'
@@ -1578,11 +1705,27 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                           <button
                             type="button"
                             data-testid={`open-business-portal-${client.id}`}
-                            onClick={() => setActiveBusinessId(client.id)}
+                            onClick={() => {
+                              setWorkspaceInitialTab('content');
+                              setActiveBusinessId(client.id);
+                            }}
                             className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer"
                           >
-                            Open Business Site Portal
+                            Open Site Portal
                             <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`manage-portal-login-${client.id}`}
+                            onClick={() => {
+                              setWorkspaceInitialTab('portal_access');
+                              setActiveBusinessId(client.id);
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3.5 rounded-xl border border-slate-300 hover:border-[#2563EB] bg-white text-[#070B14] text-xs font-bold transition-colors cursor-pointer"
+                            title="Set or update Client Portal login & password"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-[#2563EB]" />
+                            {client.hasPortalPassword ? 'Login' : 'Set Login'}
                           </button>
                           {!client.isFlagship && (
                             <button
@@ -2550,15 +2693,23 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
         </main>
       </div>
 
-      {/* ADD BUSINESS MODAL */}
+      {/* ADD BUSINESS / BUILT WEBSITE & PORTAL LOGIN MODAL */}
       {showAddClient && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
+          data-testid="add-business-modal"
+        >
           <form
             onSubmit={handleAddClient}
-            className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
+            className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
           >
             <div className="bg-[#070B14] text-white px-6 py-4 flex items-center justify-between">
-              <h3 className="text-base font-extrabold">Add New Business &amp; Site Portal</h3>
+              <div>
+                <h3 className="text-base font-extrabold">Add Business, Built Website &amp; Portal Login</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Add another website you built or onboard a new client with its own portal login &amp; password.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowAddClient(false)}
@@ -2567,21 +2718,84 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 space-y-3.5 max-h-[80vh] overflow-y-auto">
+            <div className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
               {cliError && (
-                <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                <p
+                  data-testid="add-business-error"
+                  className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2"
+                >
                   {cliError}
                 </p>
               )}
+
+              {/* Built Website vs New Onboarding Mode Toggle */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  data-testid="add-biz-mode-built"
+                  onClick={() => {
+                    setCliIsBuiltWebsite(true);
+                    setCliShowInShowcase(true);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    cliIsBuiltWebsite
+                      ? 'bg-[#070B14] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-[#070B14]'
+                  }`}
+                >
+                  Website I Built (Live)
+                </button>
+                <button
+                  type="button"
+                  data-testid="add-biz-mode-onboarding"
+                  onClick={() => {
+                    setCliIsBuiltWebsite(false);
+                    setCliShowInShowcase(false);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    !cliIsBuiltWebsite
+                      ? 'bg-[#070B14] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-[#070B14]'
+                  }`}
+                >
+                  New Client Onboarding
+                </button>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 mb-1">Business Name *</label>
                   <input
                     type="text"
+                    data-testid="add-biz-name"
                     value={cliBiz}
                     onChange={(e) => setCliBiz(e.target.value)}
                     placeholder="e.g., Canyon Peak Detailing"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Live Website URL / Domain {cliIsBuiltWebsite ? '*' : ''}
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="add-biz-website"
+                    value={cliDomain}
+                    onChange={(e) => setCliDomain(e.target.value)}
+                    placeholder="https://mybuiltwebsite.com"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Base City *</label>
+                  <input
+                    type="text"
+                    data-testid="add-biz-city"
+                    value={cliCity}
+                    onChange={(e) => setCliCity(e.target.value)}
+                    placeholder="Salt Lake City, UT"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
                   />
                 </div>
                 <div>
@@ -2591,37 +2805,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                     value={cliContactName}
                     onChange={(e) => setCliContactName(e.target.value)}
                     placeholder="Jordan Vance"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Base City *</label>
-                  <input
-                    type="text"
-                    value={cliCity}
-                    onChange={(e) => setCliCity(e.target.value)}
-                    placeholder="Salt Lake City, UT"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Email</label>
-                  <input
-                    type="email"
-                    value={cliEmail}
-                    onChange={(e) => setCliEmail(e.target.value)}
-                    placeholder="owner@business.com"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone</label>
-                  <input
-                    type="text"
-                    value={cliPhone}
-                    onChange={(e) => setCliPhone(e.target.value)}
-                    placeholder="(801) 555-0199"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
                   />
                 </div>
                 <div>
@@ -2629,7 +2813,7 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                   <select
                     value={cliTrade}
                     onChange={(e) => setCliTrade(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white text-[#070B14]"
                   >
                     {BUSINESS_TYPE_OPTIONS.map((t) => (
                       <option key={t} value={t}>
@@ -2639,13 +2823,36 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Domain</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Contact Email</label>
+                  <input
+                    type="email"
+                    value={cliEmail}
+                    onChange={(e) => setCliEmail(e.target.value)}
+                    placeholder="owner@business.com"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone</label>
                   <input
                     type="text"
-                    value={cliDomain}
-                    onChange={(e) => setCliDomain(e.target.value)}
-                    placeholder="canyonpeak.site"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    value={cliPhone}
+                    onChange={(e) => setCliPhone(e.target.value)}
+                    placeholder="(801) 555-0199"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    External Site Admin / Owner Portal URL (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="add-biz-external-portal"
+                    value={cliExternalPortalUrl}
+                    onChange={(e) => setCliExternalPortalUrl(e.target.value)}
+                    placeholder="https://mybuiltwebsite.com/#owner (optional 1-click portal link)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -2653,25 +2860,138 @@ export const OwnerPortal: React.FC<OwnerPortalProps> = ({
                   <select
                     value={cliPlan}
                     onChange={(e) => setCliPlan(e.target.value as PlanId)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white text-[#070B14]"
                   >
-                    <option value="growth_plan">{PLANS.growth_plan.name} ($150 + $149/mo · 12-Mo → $50/mo)</option>
                     <option value="outright_build">{PLANS.outright_build.name} ($1,200 · 1st Mo Free → $50/mo)</option>
+                    <option value="growth_plan">{PLANS.growth_plan.name} ($150 + $149/mo · 12-Mo → $50/mo)</option>
                   </select>
                 </div>
               </div>
+
+              {/* Client Portal Login & Password Setup */}
+              <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-xs font-extrabold text-[#070B14] flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4 text-[#2563EB]" />
+                    Create Client Portal Login &amp; Password
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="add-biz-create-login-toggle"
+                    checked={cliCreatePortalLogin}
+                    onChange={(e) => setCliCreatePortalLogin(e.target.checked)}
+                    className="rounded border-slate-300 text-[#2563EB]"
+                  />
+                </label>
+                {cliCreatePortalLogin && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Portal Login Email *
+                      </label>
+                      <input
+                        type="email"
+                        data-testid="add-biz-portal-email"
+                        value={cliPortalEmail}
+                        onChange={(e) => setCliPortalEmail(e.target.value)}
+                        placeholder={cliEmail || 'login@yourbusiness.com'}
+                        className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white text-xs text-[#070B14]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Portal Password (8+ chars) *
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={cliShowPassword ? 'text' : 'password'}
+                          data-testid="add-biz-portal-password"
+                          value={cliPortalPassword}
+                          onChange={(e) => setCliPortalPassword(e.target.value)}
+                          placeholder="Min 8 characters"
+                          autoComplete="new-password"
+                          className="w-full px-3 py-2 pr-8 rounded-xl border border-blue-200 bg-white text-xs text-[#070B14]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCliShowPassword((p) => !p)}
+                          aria-label={cliShowPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          {cliShowPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Confirm Password *
+                      </label>
+                      <input
+                        type={cliShowPassword ? 'text' : 'password'}
+                        data-testid="add-biz-portal-confirm-password"
+                        value={cliPortalConfirmPassword}
+                        onChange={(e) => setCliPortalConfirmPassword(e.target.value)}
+                        placeholder="Re-enter password"
+                        autoComplete="new-password"
+                        className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white text-xs text-[#070B14]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Public Case Studies Showcase Option */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-xs font-extrabold text-[#070B14] flex items-center gap-1.5">
+                    <Globe className="w-4 h-4 text-[#2563EB]" />
+                    Feature Website on Public Case Studies Page
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="add-biz-showcase-toggle"
+                    checked={cliShowInShowcase}
+                    onChange={(e) => setCliShowInShowcase(e.target.checked)}
+                    className="rounded border-slate-300 text-[#2563EB]"
+                  />
+                </label>
+                {cliShowInShowcase && (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={2}
+                      data-testid="add-biz-showcase-summary"
+                      value={cliShowcaseSummary}
+                      onChange={(e) => setCliShowcaseSummary(e.target.value)}
+                      placeholder="Short summary of what you built for this website (shown on Case Studies page)..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
+                    />
+                    <textarea
+                      rows={2}
+                      data-testid="add-biz-showcase-highlights"
+                      value={cliShowcaseHighlights}
+                      onChange={(e) => setCliShowcaseHighlights(e.target.value)}
+                      placeholder={'Key built features (one per line):\nInstant quote calculator\nCustom booking calendar'}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
+                    />
+                  </div>
+                )}
+              </div>
+
               <textarea
                 rows={2}
                 value={cliNotes}
                 onChange={(e) => setCliNotes(e.target.value)}
-                placeholder="Build notes or custom intake requirements..."
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                placeholder="Internal build notes or custom intake requirements..."
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm text-[#070B14]"
               />
               <button
                 type="submit"
+                data-testid="add-business-submit-btn"
                 className="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-bold cursor-pointer"
               >
-                Create Business &amp; Open Site Portal
+                {cliIsBuiltWebsite
+                  ? 'Add Built Website & Portal Login'
+                  : 'Create Business & Open Site Portal'}
               </button>
             </div>
           </form>

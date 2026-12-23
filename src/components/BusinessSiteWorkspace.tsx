@@ -3,11 +3,16 @@ import {
   ArrowLeft,
   CheckCircle2,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FileSignature,
   FolderUp,
   Globe,
   Image as ImageIcon,
+  KeyRound,
   Layers,
+  Lock,
   MessageSquare,
   Plus,
   Save,
@@ -15,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
 } from 'lucide-react';
 import {
@@ -31,6 +37,10 @@ import {
 } from '../lib/contract';
 import { MAINTENANCE_MONTHLY_RATE, PACKAGE_ADDONS_MAP, formatCurrency } from '../lib/pricing';
 import { SITE_MEDIA_CATEGORIES } from '../lib/quoteAutomation';
+import {
+  normalizeSafeHttpUrl,
+  validatePortalLoginCredentials,
+} from '../lib/businessPortal';
 import type {
   AgencyClient,
   BuildPipelineStage,
@@ -43,6 +53,8 @@ import type {
   SiteMediaCategory,
 } from '../types';
 
+export type WorkspaceSubTab = 'content' | 'portal_access' | 'deliverables' | 'messages' | 'contract';
+
 interface BusinessSiteWorkspaceProps {
   token: string;
   client: AgencyClient;
@@ -50,12 +62,11 @@ interface BusinessSiteWorkspaceProps {
   deliverables: ClientDeliverable[];
   messages: DirectMessage[];
   contract: DigitalContract | null;
+  initialSubTab?: WorkspaceSubTab;
   onBack: () => void;
   onRefresh: () => Promise<void>;
   onBanner: (msg: string) => void;
 }
-
-type WorkspaceSubTab = 'content' | 'deliverables' | 'messages' | 'contract';
 
 export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
   token,
@@ -64,11 +75,37 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
   deliverables,
   messages,
   contract,
+  initialSubTab = 'content',
   onBack,
   onRefresh,
   onBanner,
 }) => {
-  const [subTab, setSubTab] = useState<WorkspaceSubTab>('content');
+  const [subTab, setSubTab] = useState<WorkspaceSubTab>(initialSubTab);
+
+  // Portal Login & Password management state
+  const [portalEmail, setPortalEmail] = useState(client.portalLoginEmail || client.email || '');
+  const [portalPassword, setPortalPassword] = useState('');
+  const [portalConfirmPassword, setPortalConfirmPassword] = useState('');
+  const [showPortalPassword, setShowPortalPassword] = useState(false);
+  const [unlockOnSave, setUnlockOnSave] = useState(true);
+  const [savingPortalLogin, setSavingPortalLogin] = useState(false);
+  const [portalLoginError, setPortalLoginError] = useState<string | null>(null);
+
+  // Built Website, External Portal & Public Showcase settings state
+  const [websiteUrlInput, setWebsiteUrlInput] = useState(
+    client.websiteUrl || (client.domain ? `https://${client.domain}` : '')
+  );
+  const [externalPortalUrlInput, setExternalPortalUrlInput] = useState(
+    client.externalPortalUrl || ''
+  );
+  const [isBuiltWebsiteInput, setIsBuiltWebsiteInput] = useState(Boolean(client.isBuiltWebsite));
+  const [showInShowcaseInput, setShowInShowcaseInput] = useState(Boolean(client.showInShowcase));
+  const [showcaseSummaryInput, setShowcaseSummaryInput] = useState(client.showcaseSummary || '');
+  const [showcaseHighlightsInput, setShowcaseHighlightsInput] = useState(
+    (client.showcaseHighlights || []).join('\n')
+  );
+  const [savingWebsiteSettings, setSavingWebsiteSettings] = useState(false);
+  const [websiteSettingsError, setWebsiteSettingsError] = useState<string | null>(null);
 
   // Site Owner Portal CMS form state
   const [heroHeadline, setHeroHeadline] = useState(siteContent.heroHeadline);
@@ -116,6 +153,31 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
   const [queuePosInput, setQueuePosInput] = useState(String(client.queuePosition || 1));
   const [statusNoteInput, setStatusNoteInput] = useState('');
   const [updatingStage, setUpdatingStage] = useState(false);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab, client.id]);
+
+  useEffect(() => {
+    setPortalEmail(client.portalLoginEmail || client.email || '');
+    setWebsiteUrlInput(client.websiteUrl || (client.domain ? `https://${client.domain}` : ''));
+    setExternalPortalUrlInput(client.externalPortalUrl || '');
+    setIsBuiltWebsiteInput(Boolean(client.isBuiltWebsite));
+    setShowInShowcaseInput(Boolean(client.showInShowcase));
+    setShowcaseSummaryInput(client.showcaseSummary || '');
+    setShowcaseHighlightsInput((client.showcaseHighlights || []).join('\n'));
+  }, [
+    client.id,
+    client.portalLoginEmail,
+    client.email,
+    client.websiteUrl,
+    client.domain,
+    client.externalPortalUrl,
+    client.isBuiltWebsite,
+    client.showInShowcase,
+    client.showcaseSummary,
+    client.showcaseHighlights,
+  ]);
 
   useEffect(() => {
     if (client.buildStage && client.buildStage !== 'awaiting_acceptance') {
@@ -405,6 +467,129 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
     }
   };
 
+  const handleSavePortalLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPortalLoginError(null);
+    const check = validatePortalLoginCredentials({
+      email: portalEmail,
+      password: portalPassword,
+      confirmPassword: portalConfirmPassword,
+    });
+    if (!check.ok) {
+      setPortalLoginError(check.error);
+      return;
+    }
+    setSavingPortalLogin(true);
+    try {
+      const res = await fetch(`/api/owner/clients/${client.id}/portal-login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          email: check.email,
+          password: check.password,
+          unlockAccess: unlockOnSave,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPortalLoginError(data.error || 'Could not update portal login.');
+        return;
+      }
+      setPortalPassword('');
+      setPortalConfirmPassword('');
+      onBanner(
+        `Saved Client Portal login (${check.email}) for ${client.businessName}. You can now sign in via Client Portal Login.`
+      );
+      await onRefresh();
+    } catch {
+      setPortalLoginError('Unable to connect to server.');
+    } finally {
+      setSavingPortalLogin(false);
+    }
+  };
+
+  const handleTogglePortalLock = async () => {
+    setSavingPortalLogin(true);
+    setPortalLoginError(null);
+    try {
+      const nextUnlocked = !client.portalAccessUnlocked;
+      const res = await fetch(`/api/owner/clients/${client.id}/portal-login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ portalAccessUnlocked: nextUnlocked }),
+      });
+      if (res.ok) {
+        onBanner(
+          nextUnlocked
+            ? `Unlocked Client Portal login for ${client.businessName}.`
+            : `Locked Client Portal login for ${client.businessName}.`
+        );
+        await onRefresh();
+      }
+    } finally {
+      setSavingPortalLogin(false);
+    }
+  };
+
+  const handleSaveWebsiteSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWebsiteSettingsError(null);
+    const safeUrl = websiteUrlInput.trim() ? normalizeSafeHttpUrl(websiteUrlInput) : '';
+    if (websiteUrlInput.trim() && !safeUrl) {
+      setWebsiteSettingsError('Enter a valid http:// or https:// website URL.');
+      return;
+    }
+    const safeExt = externalPortalUrlInput.trim()
+      ? normalizeSafeHttpUrl(externalPortalUrlInput)
+      : '';
+    if (externalPortalUrlInput.trim() && !safeExt) {
+      setWebsiteSettingsError('External Site Portal URL must be a valid http:// or https:// link.');
+      return;
+    }
+    setSavingWebsiteSettings(true);
+    try {
+      const res = await fetch(`/api/owner/clients/${client.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          websiteUrl: safeUrl,
+          externalPortalUrl: safeExt,
+          isBuiltWebsite: isBuiltWebsiteInput,
+          showInShowcase: showInShowcaseInput && Boolean(safeUrl),
+          showcaseSummary: showcaseSummaryInput.trim(),
+          showcaseHighlights: showcaseHighlightsInput,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWebsiteSettingsError(data.error || 'Could not save website settings.');
+        return;
+      }
+      onBanner(
+        `Saved website & showcase settings for ${client.businessName}${
+          showInShowcaseInput && safeUrl ? ' (live on Case Studies showcase).' : '.'
+        }`
+      );
+      await onRefresh();
+    } catch {
+      setWebsiteSettingsError('Unable to save website settings.');
+    } finally {
+      setSavingWebsiteSettings(false);
+    }
+  };
+
+  const safeLiveWebsiteUrl = normalizeSafeHttpUrl(client.websiteUrl || client.domain || '');
+  const safeExternalPortalUrl = normalizeSafeHttpUrl(client.externalPortalUrl || '');
+
   const buildStageInfo = getBuildStageDisplay({
     buildAccepted: client.buildAccepted,
     buildStage: client.buildStage,
@@ -461,6 +646,28 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {safeLiveWebsiteUrl && (
+              <a
+                href={safeLiveWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-sky-400 text-sky-300 text-xs font-bold transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Visit Website
+              </a>
+            )}
+            {safeExternalPortalUrl && (
+              <a
+                href={safeExternalPortalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-emerald-400 text-emerald-300 text-xs font-bold transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Site Admin Portal
+              </a>
+            )}
             {!client.buildAccepted ? (
               <button
                 type="button"
@@ -532,6 +739,7 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
           {(
             [
               { id: 'content', label: 'Site Owner Portal Content', icon: Layers, count: siteContent.media.length },
+              { id: 'portal_access', label: 'Portal Login & Website', icon: KeyRound },
               { id: 'deliverables', label: 'Client Account Files', icon: FolderUp, count: deliverables.length },
               { id: 'messages', label: 'Direct Communication Line', icon: MessageSquare, count: messages.length },
               { id: 'contract', label: 'Contract & Maintenance', icon: FileSignature },
@@ -917,6 +1125,275 @@ export const BusinessSiteWorkspace: React.FC<BusinessSiteWorkspaceProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 1B: PORTAL LOGIN & PASSWORD + BUILT WEBSITE & SHOWCASE SETTINGS */}
+      {subTab === 'portal_access' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" data-testid="workspace-portal-access-panel">
+          {/* Left: Client Portal Login & Password */}
+          <form
+            onSubmit={handleSavePortalLogin}
+            className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Client Portal Credentials
+                </p>
+                <h3 className="text-lg font-extrabold text-[#070B14] mt-0.5">
+                  Set or Reset Portal Login &amp; Password
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Create or update the email &amp; password used to sign into{' '}
+                  <strong>Client Portal Login</strong> for{' '}
+                  {client.businessName.endsWith('.') ? client.businessName : `${client.businessName}.`}
+                </p>
+              </div>
+            </div>
+
+            {/* Current Credential Status */}
+            <div
+              className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                client.hasPortalPassword
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
+            >
+              <div>
+                <p className="font-bold">
+                  {client.hasPortalPassword
+                    ? 'Portal Password Configured (Encrypted)'
+                    : 'No Portal Password Set Yet'}
+                </p>
+                <p className="text-[11px] opacity-85 mt-0.5">
+                  Login Email:{' '}
+                  <strong className="font-mono">
+                    {client.portalLoginEmail || client.email || 'Not assigned yet'}
+                  </strong>{' '}
+                  · Access: <strong>{client.portalAccessUnlocked ? 'Unlocked' : 'Locked'}</strong>
+                </p>
+              </div>
+              {client.hasPortalPassword && (
+                <button
+                  type="button"
+                  disabled={savingPortalLogin}
+                  onClick={handleTogglePortalLock}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[#070B14] font-bold hover:border-slate-400 cursor-pointer disabled:opacity-50"
+                >
+                  {client.portalAccessUnlocked ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-amber-600" />
+                      Lock Login
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                      Unlock Login
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {portalLoginError && (
+              <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {portalLoginError}
+              </p>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Portal Login Email *
+              </label>
+              <input
+                type="email"
+                data-testid="workspace-portal-email"
+                value={portalEmail}
+                onChange={(e) => setPortalEmail(e.target.value)}
+                placeholder="owner@yourbusiness.com"
+                autoComplete="email"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {client.hasPortalPassword ? 'New Portal Password (8+ chars) *' : 'Portal Password (8+ chars) *'}
+              </label>
+              <div className="relative">
+                <input
+                  type={showPortalPassword ? 'text' : 'password'}
+                  data-testid="workspace-portal-password"
+                  value={portalPassword}
+                  onChange={(e) => setPortalPassword(e.target.value)}
+                  placeholder="Enter a strong password (min 8 characters)"
+                  autoComplete="new-password"
+                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPortalPassword((prev) => !prev)}
+                  aria-label={showPortalPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPortalPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Confirm Portal Password *
+              </label>
+              <input
+                type={showPortalPassword ? 'text' : 'password'}
+                data-testid="workspace-portal-confirm-password"
+                value={portalConfirmPassword}
+                onChange={(e) => setPortalConfirmPassword(e.target.value)}
+                placeholder="Re-enter portal password"
+                autoComplete="new-password"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs text-slate-700 font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={unlockOnSave}
+                onChange={(e) => setUnlockOnSave(e.target.checked)}
+                className="rounded border-slate-300 text-[#2563EB]"
+              />
+              Unlock Client Portal sign-in immediately upon saving
+            </label>
+
+            <button
+              type="submit"
+              disabled={savingPortalLogin}
+              data-testid="workspace-save-portal-login-btn"
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <KeyRound className="w-4 h-4" />
+              {savingPortalLogin ? 'Saving Credentials...' : 'Save Portal Login & Password'}
+            </button>
+          </form>
+
+          {/* Right: Built Website, External Portal Link & Public Showcase */}
+          <form
+            onSubmit={handleSaveWebsiteSettings}
+            className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4"
+          >
+            <div className="pb-3 border-b border-slate-100">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5" />
+                Live Website &amp; Case Study Showcase
+              </p>
+              <h3 className="text-lg font-extrabold text-[#070B14] mt-0.5">
+                Website Link, External Portal &amp; Public Gallery
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Link your built website URL, add a 1-click shortcut to its own external admin portal,
+                or feature it on the public Case Studies page.
+              </p>
+            </div>
+
+            {websiteSettingsError && (
+              <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {websiteSettingsError}
+              </p>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Live Website URL
+              </label>
+              <input
+                type="text"
+                data-testid="workspace-website-url"
+                value={websiteUrlInput}
+                onChange={(e) => setWebsiteUrlInput(e.target.value)}
+                placeholder="https://yourbuiltwebsite.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                External Site Owner / Admin Portal URL (Optional)
+              </label>
+              <input
+                type="text"
+                data-testid="workspace-external-portal-url"
+                value={externalPortalUrlInput}
+                onChange={(e) => setExternalPortalUrlInput(e.target.value)}
+                placeholder="https://yourbuiltwebsite.com/#owner"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#070B14] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2.5 text-xs text-slate-700 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isBuiltWebsiteInput}
+                  onChange={(e) => setIsBuiltWebsiteInput(e.target.checked)}
+                  className="rounded border-slate-300 text-[#2563EB]"
+                />
+                Mark as an already-built live website (Published)
+              </label>
+
+              <label className="flex items-center gap-2.5 text-xs text-slate-700 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="workspace-showcase-toggle"
+                  checked={showInShowcaseInput}
+                  onChange={(e) => setShowInShowcaseInput(e.target.checked)}
+                  className="rounded border-slate-300 text-[#2563EB]"
+                />
+                Feature this website on the public Case Studies page
+              </label>
+            </div>
+
+            {showInShowcaseInput && (
+              <div className="space-y-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Public Showcase Summary
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={showcaseSummaryInput}
+                    onChange={(e) => setShowcaseSummaryInput(e.target.value)}
+                    placeholder="Short overview of what you engineered for this website..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Key Built Features (One Per Line, up to 6)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={showcaseHighlightsInput}
+                    onChange={(e) => setShowcaseHighlightsInput(e.target.value)}
+                    placeholder={'Custom quoting calculator\nAutomated appointment booking\nMobile-first responsive design'}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-[#070B14]"
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingWebsiteSettings}
+              data-testid="workspace-save-website-settings-btn"
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#070B14] hover:bg-slate-800 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              {savingWebsiteSettings ? 'Saving Website Settings...' : 'Save Website & Showcase Settings'}
+            </button>
+          </form>
         </div>
       )}
 

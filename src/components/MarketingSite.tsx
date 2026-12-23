@@ -52,11 +52,13 @@ import {
   normalizeReferralCode,
 } from '../lib/rewards';
 import { estimateInquiryQuote } from '../lib/quoteAutomation';
+import { normalizeSafeHttpUrl } from '../lib/businessPortal';
 import type {
   AddonId,
   BookingEngineConfig,
   MarketingPage,
   PlanId,
+  PublicShowcaseSite,
   UserProfile,
 } from '../types';
 
@@ -168,6 +170,8 @@ export function MarketingSite({
     autoEmailSent?: boolean;
   } | null>(null);
 
+  const [additionalShowcaseSites, setAdditionalShowcaseSites] = useState<PublicShowcaseSite[]>([]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const searchRef = new URLSearchParams(window.location.search).get('ref');
@@ -179,6 +183,24 @@ export function MarketingSite({
     if (rawRef && !referralCodeInput) {
       setReferralCodeInput(normalizeReferralCode(rawRef));
     }
+  }, [activePage]);
+
+  useEffect(() => {
+    if (activePage !== 'case-study') return;
+    let active = true;
+    fetch('/api/showcase-sites')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !Array.isArray(data?.sites)) return;
+        const extras = (data.sites as PublicShowcaseSite[]).filter(
+          (site) => site.id !== 'cli_skiptheshop' && !site.isFlagship
+        );
+        setAdditionalShowcaseSites(extras);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [activePage]);
 
   const togglePricingAddon = (id: AddonId) => {
@@ -1918,6 +1940,110 @@ export function MarketingSite({
                 </div>
               </div>
             </div>
+
+            {additionalShowcaseSites.length > 0 && (
+              <div className="mt-10 space-y-8" data-testid="additional-showcase-sites">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
+                    More Production Builds Engineered by ADD
+                  </p>
+                  <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#F4FAFF]">
+                    Additional Live Websites We Built
+                  </h2>
+                </div>
+
+                {additionalShowcaseSites.map((site) => {
+                  const safeUrl = normalizeSafeHttpUrl(site.websiteUrl);
+                  if (!safeUrl) return null;
+                  return (
+                    <div
+                      key={site.id}
+                      data-testid={`showcase-site-card-${site.id}`}
+                      className="card-metallic rounded-xl p-6 sm:p-10 lg:p-12"
+                    >
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+                        <div className="lg:col-span-6 space-y-5">
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
+                            Live Production Website · Aubain Design and Digital
+                          </p>
+                          <div>
+                            <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-[#F4FAFF]">
+                              {site.businessName}
+                            </h3>
+                            <p className="text-[#CBD5E1] font-medium text-sm mt-1.5 inline-flex items-center gap-1.5">
+                              <Navigation className="w-4 h-4 text-[#4FC3F7]" />
+                              <span>
+                                {site.trade} · {site.city}
+                              </span>
+                            </p>
+                          </div>
+
+                          <p className="text-[#94A3B8] text-sm sm:text-base leading-relaxed">
+                            {site.showcaseSummary}
+                          </p>
+
+                          {site.showcaseHighlights.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                              {site.showcaseHighlights.map((item) => (
+                                <div key={item} className="flex items-start gap-2 text-sm text-[#CBD5E1]">
+                                  <Check className="w-4 h-4 text-[#00E5FF] shrink-0 mt-1" />
+                                  <span>{item}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="pt-2 flex flex-wrap items-center gap-3">
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 px-5 py-3 btn-anodized text-sm"
+                            >
+                              <span>Visit Live Site</span>
+                              <span className="font-mono text-xs text-sky-100">{site.domain}</span>
+                              <ArrowUpRight className="w-4 h-4" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => onNavigatePage('pricing')}
+                              className="inline-flex items-center gap-2 px-5 py-3 btn-steel text-sm"
+                            >
+                              <span>Build One for My Business</span>
+                              <ArrowRight className="w-4 h-4 text-[#00E5FF]" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="lg:col-span-6">
+                          <div className="rounded-xl bg-[#0D1117] border border-[#8E9BAE]/45 shadow-2xl overflow-hidden text-[#F4FAFF]">
+                            <div className="px-4 py-3 bg-[#141920] border-b border-[#8E9BAE]/30 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#CBD5E1] truncate">
+                                <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+                                <span className="truncate">{safeUrl}</span>
+                              </div>
+                              <span className="text-[11px] font-mono text-[#00E5FF] shrink-0">
+                                Live Production Site
+                              </span>
+                            </div>
+                            <div className="w-full h-[420px] bg-[#111317] relative">
+                              <iframe
+                                src={safeUrl}
+                                title={`${site.businessName} Live Production Website`}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                                className="w-full h-full border-0 bg-[#111317]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
 

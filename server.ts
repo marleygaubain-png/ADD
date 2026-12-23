@@ -70,6 +70,12 @@ import {
   renderEmailTemplate,
   validateClientOnboardingSubmission,
 } from './src/lib/quoteAutomation.ts';
+import {
+  extractDisplayDomain,
+  normalizeSafeHttpUrl,
+  parseShowcaseHighlights,
+  validatePortalLoginCredentials,
+} from './src/lib/businessPortal.ts';
 import type {
   AddonId,
   AgencyClient,
@@ -91,6 +97,7 @@ import type {
   MaintenanceCoupon,
   PlanId,
   PreviewLead,
+  PublicShowcaseSite,
   ReferralRecord,
   SiteMediaCategory,
   SubscriptionRecord,
@@ -270,6 +277,54 @@ const clientCredentials = new Map<
   { email: string; clientId: string; passwordHash: StoredPasswordHash }
 >();
 
+function clientHasPortalPassword(clientId: string): boolean {
+  for (const cred of clientCredentials.values()) {
+    if (cred.clientId === clientId) return true;
+  }
+  return false;
+}
+
+function removeClientPortalCredentials(clientId: string): void {
+  for (const [key, cred] of clientCredentials.entries()) {
+    if (cred.clientId === clientId) {
+      clientCredentials.delete(key);
+    }
+  }
+}
+
+function assignClientPortalCredential(
+  client: AgencyClient,
+  email: string,
+  password: string,
+  unlockAccess = true
+): { ok: true } | { ok: false; error: string } {
+  const normalizedEmail = email.trim().toLowerCase().slice(0, 160);
+  const existing = clientCredentials.get(normalizedEmail);
+  if (existing && existing.clientId !== client.id) {
+    return {
+      ok: false,
+      error: 'That portal login email is already assigned to another business.',
+    };
+  }
+  removeClientPortalCredentials(client.id);
+  clientCredentials.set(normalizedEmail, {
+    email: normalizedEmail,
+    clientId: client.id,
+    passwordHash: hashPasswordScrypt(password),
+  });
+  client.portalLoginEmail = normalizedEmail;
+  client.hasPortalPassword = true;
+  client.portalAccessUnlocked = unlockAccess;
+  return { ok: true };
+}
+
+function withClientMeta(client: AgencyClient): AgencyClient {
+  return {
+    ...client,
+    hasPortalPassword: clientHasPortalPassword(client.id),
+  };
+}
+
 function signClientToken(clientId: string, email: string): string {
   const payload = {
     cid: clientId,
@@ -422,6 +477,20 @@ const agencyClients: AgencyClient[] = [
     domainAllowanceAnnual: INCLUDED_DOMAIN_MAX_ANNUAL,
     portalLoginEmail: 'billing@skiptheshop.site',
     portalAccessUnlocked: true,
+    hasPortalPassword: false,
+    websiteUrl: 'https://www.skiptheshop.site',
+    isBuiltWebsite: true,
+    showInShowcase: true,
+    showcaseSummary:
+      'Complete production mobile automotive booking & VIN-quoting platform built from the ground up with instant vehicle sizing, radius math, custom time blocks, and a private owner command portal.',
+    showcaseHighlights: [
+      'Dual-tier Basic ($35) & Full Service ($50) labor packages',
+      '17-digit VIN decoder + $0 install labor add-on toggles',
+      '5-mile free zone + $3/mi radius up to 20 driving miles',
+      '2-way itemized quote confirmation before dispatch',
+      'Custom 1-hour & 2-hour calendar blocks with zero double-bookings',
+      'Private owner portal with rewards & customer tracking',
+    ],
     isFlagship: true,
     contractStatus: 'signed',
     createdAt: 'Dec 1, 2026',
@@ -2105,7 +2174,7 @@ async function startServer() {
         signedContracts,
         totalMessages: directMessages.length,
       },
-      clients: agencyClients,
+      clients: agencyClients.map(withClientMeta),
       leads: ownerLeads,
       transactions: gatewayTransactions,
       referrals: referralRecords,
@@ -2321,6 +2390,40 @@ async function startServer() {
     return res.json({ ok: true, siteContent: content });
   });
 
+  // Public read-only showcase of built websites opted into the Case Studies gallery (strictly non-PII)
+  app.get('/api/showcase-sites', (_req, res) => {
+    const sites: PublicShowcaseSite[] = agencyClients
+      .filter((c) => c.showInShowcase && (c.websiteUrl || c.domain))
+      .map((c) => {
+        const safeUrl = normalizeSafeHttpUrl(c.websiteUrl || c.domain);
+        return {
+          id: c.id,
+          businessName: c.businessName,
+          trade: c.trade,
+          city: c.city,
+          domain: c.domain || extractDisplayDomain(safeUrl),
+          websiteUrl: safeUrl,
+          showcaseSummary:
+            c.showcaseSummary ||
+            c.notes ||
+            `Custom website and booking platform built for ${c.businessName} in ${c.city}.`,
+          showcaseHighlights:
+            Array.isArray(c.showcaseHighlights) && c.showcaseHighlights.length > 0
+              ? c.showcaseHighlights
+              : [
+                  `Custom website engineered for ${c.trade}`,
+                  'Mobile-ready responsive layout & brand identity',
+                  'Managed via Aubain Design and Digital Owner Portal',
+                ],
+          isFlagship: Boolean(c.isFlagship),
+          createdAt: c.createdAt,
+        };
+      })
+      .filter((site) => Boolean(site.websiteUrl));
+
+    return res.json({ sites });
+  });
+
   // --- CLIENTS MANAGEMENT & DIRECT ACCEPTANCE ---
 
   app.post('/api/owner/clients', requireOwnerAuth, (req, res) => {
@@ -2338,14 +2441,27 @@ async function startServer() {
         : 'Other Business Type';
     const city =
       typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 100) : '';
-    const domain =
-      typeof req.body?.domain === 'string' ? req.body.domain.trim().slice(0, 100) : '';
+    const rawWebsiteInput =
+      typeof req.body?.websiteUrl === 'string' && req.body.websiteUrl.trim()
+        ? req.body.websiteUrl.trim()
+        : typeof req.body?.domain === 'string'
+        ? req.body.domain.trim()
+        : '';
+    const rawExternalPortal =
+      typeof req.body?.externalPortalUrl === 'string' ? req.body.externalPortalUrl.trim() : '';
     const contact =
       typeof req.body?.contact === 'string'
         ? req.body.contact.trim().slice(0, 100)
         : phoneNumber || email;
     const notes =
       typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 400) : '';
+    const isBuiltWebsite = Boolean(req.body?.isBuiltWebsite);
+    const showInShowcase = Boolean(req.body?.showInShowcase);
+    const showcaseSummary =
+      typeof req.body?.showcaseSummary === 'string'
+        ? req.body.showcaseSummary.trim().slice(0, 500)
+        : '';
+    const showcaseHighlights = parseShowcaseHighlights(req.body?.showcaseHighlights);
     const planId = (req.body?.planId === 'outright_build' ? 'outright_build' : 'growth_plan') as PlanId;
     const selectedAddons = normalizeAddonIds(req.body?.selectedAddons, Boolean(req.body?.priorityTurnaround));
     const includeMaintenance = req.body?.includeMaintenance !== false;
@@ -2356,19 +2472,75 @@ async function startServer() {
       return res.status(400).json({ error: 'Business name and city are required.' });
     }
 
+    let safeWebsiteUrl = '';
+    if (rawWebsiteInput) {
+      safeWebsiteUrl = normalizeSafeHttpUrl(rawWebsiteInput);
+      if (!safeWebsiteUrl) {
+        return res.status(400).json({
+          error: 'Enter a valid website URL or domain (e.g., https://yourbusiness.com).',
+        });
+      }
+    }
+    let safeExternalPortalUrl = '';
+    if (rawExternalPortal) {
+      safeExternalPortalUrl = normalizeSafeHttpUrl(rawExternalPortal);
+      if (!safeExternalPortalUrl) {
+        return res.status(400).json({
+          error: 'External Site Portal URL must be a valid http:// or https:// link.',
+        });
+      }
+    }
+
+    // Optional Client Portal Login & Password setup on creation
+    const rawPortalEmail =
+      typeof req.body?.portalLoginEmail === 'string'
+        ? req.body.portalLoginEmail.trim().toLowerCase()
+        : '';
+    const rawPortalPassword =
+      typeof req.body?.portalPassword === 'string' ? req.body.portalPassword : '';
+    const wantsPortalLogin = Boolean(
+      req.body?.createPortalLogin || rawPortalPassword.length > 0
+    );
+
+    let validatedPortalCreds: { email: string; password: string } | null = null;
+    if (wantsPortalLogin) {
+      const check = validatePortalLoginCredentials({
+        email: rawPortalEmail || email,
+        password: rawPortalPassword,
+      });
+      if (!check.ok) {
+        return res.status(400).json({ error: check.error });
+      }
+      if (clientCredentials.has(check.email)) {
+        return res.status(409).json({
+          error: 'That portal login email is already assigned to another business.',
+        });
+      }
+      validatedPortalCreds = { email: check.email, password: check.password };
+    }
+
     const referralCode = generateClientReferralCode(
       contactName || businessName,
       phoneNumber || contact,
       businessName
     );
     const id = `cli_${crypto.randomBytes(4).toString('hex')}`;
+    const displayDomain = safeWebsiteUrl
+      ? extractDisplayDomain(safeWebsiteUrl)
+      : `${businessName.toLowerCase().replace(/[^a-z0-9]/g, '')}.site`;
 
     const newClient: AgencyClient = {
       id,
       businessName,
       trade,
       city,
-      domain: domain || `${businessName.toLowerCase().replace(/[^a-z0-9]/g, '')}.site`,
+      domain: displayDomain,
+      websiteUrl: safeWebsiteUrl || undefined,
+      externalPortalUrl: safeExternalPortalUrl || undefined,
+      isBuiltWebsite,
+      showInShowcase: Boolean(showInShowcase && safeWebsiteUrl),
+      showcaseSummary: showcaseSummary || undefined,
+      showcaseHighlights: showcaseHighlights.length > 0 ? showcaseHighlights : undefined,
       planId,
       planName: plan.name,
       monthlyMrr: totals.monthlyAmount,
@@ -2377,19 +2549,38 @@ async function startServer() {
       maintenanceMonthlyAmount: totals.maintenanceMonthlyAmount,
       priorityTurnaround: totals.hasPriority,
       selectedAddons,
-      status: 'onboarding',
+      status: isBuiltWebsite ? 'live' : 'onboarding',
       contact,
       contactName: contactName || undefined,
-      email: email || undefined,
+      email: email || validatedPortalCreds?.email || undefined,
       phoneNumber: phoneNumber || undefined,
       referralCode,
       ownerId: `owner_${referralCode.toLowerCase()}`,
       notes,
       customerAccepted: true,
-      buildAccepted: false,
-      contractStatus: 'none',
+      buildAccepted: isBuiltWebsite,
+      buildStage: isBuiltWebsite ? 'published' : 'awaiting_acceptance',
+      queuePosition: 0,
+      buildStatusNote: isBuiltWebsite
+        ? `Live website (${displayDomain}) added and managed in the ADD Owner Portal.`
+        : undefined,
+      buildStatusUpdatedAt: isBuiltWebsite ? formatTimestamp() : undefined,
+      portalLoginEmail: validatedPortalCreds?.email || rawPortalEmail || email || undefined,
+      portalAccessUnlocked: Boolean(validatedPortalCreds),
+      hasPortalPassword: Boolean(validatedPortalCreds),
+      contractStatus: isBuiltWebsite ? 'signed' : 'none',
       createdAt: formatToday(),
     };
+
+    if (validatedPortalCreds) {
+      assignClientPortalCredential(
+        newClient,
+        validatedPortalCreds.email,
+        validatedPortalCreds.password,
+        req.body?.portalAccessUnlocked !== false
+      );
+    }
+
     agencyClients.unshift(newClient);
     clientSiteContents.set(newClient.id, createDefaultSiteContent(newClient));
     directMessages.push({
@@ -2399,11 +2590,18 @@ async function startServer() {
       referralCode,
       senderRole: 'system',
       senderName: 'ADD Portal',
-      body: `Created business workspace for ${newClient.businessName} (Client Code: ${referralCode}). You can now upload site content, deliver files, and message directly.`,
+      body: `Created ${isBuiltWebsite ? 'live website' : 'business'} workspace for ${newClient.businessName} (${displayDomain} · Client Code: ${referralCode}).${
+        validatedPortalCreds
+          ? ` Client Portal login enabled for ${validatedPortalCreds.email}.`
+          : ''
+      }`,
       category: 'build_approval',
       createdAt: formatTimestamp(),
     });
-    return res.status(201).json({ client: newClient, siteContent: clientSiteContents.get(newClient.id) });
+    return res.status(201).json({
+      client: withClientMeta(newClient),
+      siteContent: clientSiteContents.get(newClient.id),
+    });
   });
 
   app.patch('/api/owner/clients/:id', requireOwnerAuth, (req, res) => {
@@ -2414,13 +2612,120 @@ async function startServer() {
     if (typeof req.body?.status === 'string' && validStatuses.includes(req.body.status as ClientBuildStatus)) {
       client.status = req.body.status as ClientBuildStatus;
     }
-    if (typeof req.body?.domain === 'string' && req.body.domain.trim()) {
-      client.domain = req.body.domain.trim().slice(0, 100);
+    if (typeof req.body?.websiteUrl === 'string') {
+      const trimmed = req.body.websiteUrl.trim();
+      if (!trimmed) {
+        client.websiteUrl = undefined;
+      } else {
+        const safeUrl = normalizeSafeHttpUrl(trimmed);
+        if (!safeUrl) {
+          return res.status(400).json({ error: 'Enter a valid http:// or https:// website URL.' });
+        }
+        client.websiteUrl = safeUrl;
+        client.domain = extractDisplayDomain(safeUrl);
+      }
+    } else if (typeof req.body?.domain === 'string' && req.body.domain.trim()) {
+      const safeUrl = normalizeSafeHttpUrl(req.body.domain.trim());
+      if (!safeUrl) {
+        return res.status(400).json({ error: 'Enter a valid domain or website URL.' });
+      }
+      client.domain = extractDisplayDomain(safeUrl);
+      client.websiteUrl = safeUrl;
+    }
+    if (typeof req.body?.externalPortalUrl === 'string') {
+      const trimmed = req.body.externalPortalUrl.trim();
+      if (!trimmed) {
+        client.externalPortalUrl = undefined;
+      } else {
+        const safeExt = normalizeSafeHttpUrl(trimmed);
+        if (!safeExt) {
+          return res.status(400).json({
+            error: 'External Site Portal URL must be a valid http:// or https:// link.',
+          });
+        }
+        client.externalPortalUrl = safeExt;
+      }
     }
     if (typeof req.body?.notes === 'string') {
       client.notes = req.body.notes.trim().slice(0, 400);
     }
-    return res.json({ client });
+    if (typeof req.body?.isBuiltWebsite === 'boolean') {
+      client.isBuiltWebsite = req.body.isBuiltWebsite;
+      if (req.body.isBuiltWebsite && !client.buildAccepted) {
+        client.buildAccepted = true;
+        client.buildStage = 'published';
+        client.status = 'live';
+      }
+    }
+    if (typeof req.body?.showInShowcase === 'boolean') {
+      client.showInShowcase = req.body.showInShowcase;
+    }
+    if (typeof req.body?.showcaseSummary === 'string') {
+      client.showcaseSummary = req.body.showcaseSummary.trim().slice(0, 500) || undefined;
+    }
+    if (req.body?.showcaseHighlights !== undefined) {
+      const parsed = parseShowcaseHighlights(req.body.showcaseHighlights);
+      client.showcaseHighlights = parsed.length > 0 ? parsed : undefined;
+    }
+    if (typeof req.body?.portalAccessUnlocked === 'boolean') {
+      client.portalAccessUnlocked = req.body.portalAccessUnlocked;
+    }
+    return res.json({ client: withClientMeta(client) });
+  });
+
+  // Owner sets, updates, or resets a business's Client Portal login email & password (scrypt hashed server-side)
+  app.post('/api/owner/clients/:id/portal-login', requireOwnerAuth, (req, res) => {
+    const client = agencyClients.find((c) => c.id === req.params.id);
+    if (!client) return res.status(404).json({ error: 'Business not found.' });
+
+    const rawEmail =
+      typeof req.body?.email === 'string'
+        ? req.body.email.trim().toLowerCase()
+        : client.portalLoginEmail || client.email || '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    const unlockAccess = req.body?.unlockAccess !== false;
+
+    if (!rawPassword && typeof req.body?.portalAccessUnlocked === 'boolean') {
+      client.portalAccessUnlocked = req.body.portalAccessUnlocked;
+      return res.json({ ok: true, client: withClientMeta(client) });
+    }
+
+    const validated = validatePortalLoginCredentials({
+      email: rawEmail,
+      password: rawPassword,
+    });
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error });
+    }
+
+    const assigned = assignClientPortalCredential(
+      client,
+      validated.email,
+      validated.password,
+      unlockAccess
+    );
+    if (!assigned.ok) {
+      return res.status(409).json({ error: assigned.error });
+    }
+    if (!client.email) {
+      client.email = validated.email;
+    }
+
+    directMessages.push({
+      id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+      clientId: client.id,
+      clientName: client.businessName,
+      referralCode: client.referralCode || '',
+      senderRole: 'system',
+      senderName: 'ADD Portal',
+      body: `Client Portal login credentials updated for ${validated.email}. Portal sign-in is ${
+        client.portalAccessUnlocked ? 'unlocked and ready' : 'currently locked'
+      }.`,
+      category: 'build_approval',
+      createdAt: formatTimestamp(),
+    });
+
+    return res.json({ ok: true, client: withClientMeta(client) });
   });
 
   // Owner accepts customer onboarding AND/OR accepts build (unlocking live 5-stage build tracker)
@@ -2726,6 +3031,7 @@ async function startServer() {
     const idx = agencyClients.findIndex((c) => c.id === req.params.id);
     agencyClients.splice(idx, 1);
     clientSiteContents.delete(req.params.id);
+    removeClientPortalCredentials(req.params.id);
     return res.json({ ok: true });
   });
 

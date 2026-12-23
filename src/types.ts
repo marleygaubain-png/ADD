@@ -221,12 +221,32 @@ export interface AgencyClient {
   domainAllowanceAnnual?: number;
   portalLoginEmail?: string;
   portalAccessUnlocked?: boolean;
+  hasPortalPassword?: boolean;
+  websiteUrl?: string;
+  externalPortalUrl?: string;
+  isBuiltWebsite?: boolean;
+  showInShowcase?: boolean;
+  showcaseSummary?: string;
+  showcaseHighlights?: string[];
   monthsPaid?: number;
   contractCancelledEarly?: boolean;
   earlyPayoffAmount?: number;
   isFlagship?: boolean;
   contractId?: string;
   contractStatus?: 'none' | 'sent' | 'signed';
+  createdAt: string;
+}
+
+export interface PublicShowcaseSite {
+  id: string;
+  businessName: string;
+  trade: string;
+  city: string;
+  domain: string;
+  websiteUrl: string;
+  showcaseSummary: string;
+  showcaseHighlights: string[];
+  isFlagship?: boolean;
   createdAt: string;
 }
 
